@@ -143,6 +143,60 @@ def init_db():
     if 'customer_comment' not in order_cols:
         c.execute('ALTER TABLE orders ADD COLUMN customer_comment TEXT')
     c.execute('UPDATE orders SET original_total=total WHERE original_total=0')
+    # v10: preserve product names and stall labels on historical order lines.
+    item_cols = {r['name'] for r in c.execute('PRAGMA table_info(order_items)').fetchall()}
+    for col, definition in (('product_name_snapshot','TEXT'),('stall_name_snapshot','TEXT')):
+        if col not in item_cols: c.execute(f'ALTER TABLE order_items ADD COLUMN {col} {definition}')
+    c.execute('''UPDATE order_items SET product_name_snapshot=(SELECT name FROM menu_items WHERE id=order_items.menu_item_id)
+                 WHERE product_name_snapshot IS NULL''')
+    menu_cols = {r['name'] for r in c.execute('PRAGMA table_info(menu_items)').fetchall()}
+    for col, definition in (('image_path','TEXT'),('featured','INTEGER NOT NULL DEFAULT 0'),('archived','INTEGER NOT NULL DEFAULT 0')):
+        if col not in menu_cols: c.execute(f'ALTER TABLE menu_items ADD COLUMN {col} {definition}')
+    c.executescript('''
+    CREATE TABLE IF NOT EXISTS product_reviews(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      order_item_id INTEGER NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+      product_id INTEGER NOT NULL REFERENCES menu_items(id),
+      customer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+      review_text TEXT NOT NULL DEFAULT '',
+      visible INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(order_item_id,customer_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_reviews_product ON product_reviews(product_id,visible);
+    CREATE INDEX IF NOT EXISTS idx_inventory_product_date ON inventory_movements(menu_item_id,created_at);
+    CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
+    ''')
+    # v10: preserve product names and stall labels on historical order lines.
+    item_cols = {r['name'] for r in c.execute('PRAGMA table_info(order_items)').fetchall()}
+    for col, definition in (('product_name_snapshot','TEXT'),('stall_name_snapshot','TEXT')):
+        if col not in item_cols: c.execute(f'ALTER TABLE order_items ADD COLUMN {col} {definition}')
+    c.execute('''UPDATE order_items SET product_name_snapshot=(SELECT name FROM menu_items WHERE id=order_items.menu_item_id)
+                 WHERE product_name_snapshot IS NULL''')
+    menu_cols = {r['name'] for r in c.execute('PRAGMA table_info(menu_items)').fetchall()}
+    for col, definition in (('image_path','TEXT'),('featured','INTEGER NOT NULL DEFAULT 0'),('archived','INTEGER NOT NULL DEFAULT 0')):
+        if col not in menu_cols: c.execute(f'ALTER TABLE menu_items ADD COLUMN {col} {definition}')
+    c.executescript('''
+    CREATE TABLE IF NOT EXISTS product_reviews(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      order_item_id INTEGER NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+      product_id INTEGER NOT NULL REFERENCES menu_items(id),
+      customer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+      review_text TEXT NOT NULL DEFAULT '',
+      visible INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(order_item_id,customer_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_reviews_product ON product_reviews(product_id,visible);
+    CREATE INDEX IF NOT EXISTS idx_inventory_product_date ON inventory_movements(menu_item_id,created_at);
+    CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
+    ''')
     menu_cols = {r['name'] for r in c.execute('PRAGMA table_info(menu_items)').fetchall()}
     for col, definition in (('stock_total','INTEGER NOT NULL DEFAULT 25'),('stock_deducted','INTEGER NOT NULL DEFAULT 0'),('low_stock_threshold','INTEGER NOT NULL DEFAULT 5')):
         if col not in menu_cols: c.execute(f'ALTER TABLE menu_items ADD COLUMN {col} {definition}')
@@ -170,6 +224,8 @@ def init_db():
         )
 
     multi_stall.migrate(c)
+    c.execute('''UPDATE order_items SET stall_name_snapshot=(SELECT name FROM stalls WHERE id=order_items.stall_id)
+                 WHERE stall_name_snapshot IS NULL AND stall_id IS NOT NULL''')
     c.execute('UPDATE menu_items SET stock_total=stock WHERE stock_total=25 AND stock!=25 AND stock_deducted=0')
     c.commit()
     c.close()
@@ -306,7 +362,12 @@ def update_stock(item_id, delta, actor_id=None, note='Manual stock adjustment'):
     total=int(row['stock_total'])+max(actual,0); deducted=max(0,int(row['stock_deducted'])-min(actual,0))
     c.execute('UPDATE menu_items SET stock=?,stock_total=?,stock_deducted=?,available=CASE WHEN ?=0 THEN 0 ELSE available END WHERE id=?',(after,total,deducted,after,item_id))
     if actual: c.execute('INSERT INTO inventory_movements(menu_item_id,movement_type,quantity,stock_before,stock_after,note,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?)',(item_id,'Restock' if actual>0 else 'Manual usage',abs(actual),before,after,note,actor_id,now()))
-    c.commit(); c.close(); return True
+    c.commit(); c.close()
+    if actual<0:
+        fresh=get_item(item_id)
+        if fresh and before>fresh['low_stock_threshold'] and after<=fresh['low_stock_threshold']:
+            notify_inventory_alert(item_id,after)
+    return True
 
 
 def set_stock_left(item_id, stock_left, actor_id=None):
@@ -317,6 +378,19 @@ def set_stock_left(item_id, stock_left, actor_id=None):
 def notify(user_id,title,message,link=None):
     if not user_id: return
     c=db(); c.execute('INSERT INTO user_notifications(user_id,title,message,link,created_at) VALUES(?,?,?,?,?)',(user_id,title,message,link,now())); c.commit(); c.close()
+
+
+def notify_inventory_alert(item_id, stock_after):
+    c=db()
+    row=c.execute('SELECT m.name,m.low_stock_threshold,m.stall_id,s.name AS stall_name FROM menu_items m LEFT JOIN stalls s ON s.id=m.stall_id WHERE m.id=?',(item_id,)).fetchone()
+    if not row:
+        c.close(); return
+    recipients={r['id']:r['role'] for r in c.execute("SELECT id,role FROM users WHERE role='admin'").fetchall()}
+    recipients.update({r['staff_id']:'staff' for r in c.execute('SELECT staff_id FROM staff_stalls WHERE stall_id=?',(row['stall_id'],)).fetchall()})
+    c.close()
+    label='Sold out' if stock_after<=0 else 'Low stock alert'
+    message=f'{row["name"]} at {row["stall_name"] or "Unassigned stall"} has {stock_after} left.'
+    for recipient,role in recipients.items(): notify(recipient,label,message,'/admin/inventory/history' if role=='admin' else '/staff')
 
 
 def notifications(user_id,limit=30):
@@ -358,7 +432,7 @@ def create_order(uid, cart, payment_timing, fulfillment_method, delivery_locatio
         c.execute('BEGIN IMMEDIATE')
         valid=[]; total=0
         for iid, qty in cart.items():
-            r=c.execute('SELECT m.*,s.status AS stall_status FROM menu_items m LEFT JOIN stalls s ON s.id=m.stall_id WHERE m.id=?',(iid,)).fetchone()
+            r=c.execute('SELECT m.*,s.status AS stall_status,s.name AS stall_name FROM menu_items m LEFT JOIN stalls s ON s.id=m.stall_id WHERE m.id=?',(iid,)).fetchone()
             if not r or not r['available'] or r['stall_id'] is None or r['stall_status'] not in ('Open','Busy') or int(qty)<1 or int(qty)>r['stock']:
                 c.rollback(); return None
             valid.append((r,int(qty))); total += r['price']*int(qty)
@@ -373,7 +447,7 @@ def create_order(uid, cart, payment_timing, fulfillment_method, delivery_locatio
         cur=c.execute("INSERT INTO orders(order_number,user_id,total,original_total,payment_channel,status,created_at,payment_status,payment_reference,fulfillment_method,delivery_location,payment_timing,customer_comment) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(order_no,uid,total,total,payment_channel,initial_status,now(),initial_payment_status,None,fulfillment_method,delivery_location.strip() if delivery_location else None,payment_timing,customer_comment or None))
         oid=cur.lastrowid
         for r,q in valid:
-            c.execute('INSERT INTO order_items(order_id,menu_item_id,quantity,price,stall_id) VALUES(?,?,?,?,?)',(oid,r['id'],q,r['price'],r['stall_id']))
+            c.execute('INSERT INTO order_items(order_id,menu_item_id,quantity,price,stall_id,product_name_snapshot,stall_name_snapshot) VALUES(?,?,?,?,?,?,?)',(oid,r['id'],q,r['price'],r['stall_id'],r['name'],r['stall_name'] if 'stall_name' in r.keys() else None))
             before_stock=int(r['stock'])
             c.execute('UPDATE menu_items SET stock=stock-?,stock_deducted=stock_deducted+?,available=CASE WHEN stock-?<=0 THEN 0 ELSE available END WHERE id=?',(q,q,q,r['id']))
             c.execute('INSERT INTO inventory_movements(menu_item_id,movement_type,quantity,stock_before,stock_after,note,created_at) VALUES(?,?,?,?,?,?,?)',(r['id'],'Order deduction',q,before_stock,before_stock-q,'Customer order',now()))
@@ -394,6 +468,10 @@ def create_order(uid, cart, payment_timing, fulfillment_method, delivery_locatio
     notify(uid,'Order received',f'Your order {order_no} has been received.',f'/orders/{oid}')
     c=db(); staff_rows=c.execute('SELECT DISTINCT ss.staff_id,s.name FROM stall_orders so JOIN staff_stalls ss ON ss.stall_id=so.stall_id JOIN stalls s ON s.id=so.stall_id WHERE so.order_id=?',(oid,)).fetchall(); c.close()
     for sr in staff_rows: notify(sr['staff_id'],'New stall order',f'Order {order_no} includes items for {sr["name"]}.','/staff')
+    for product, quantity in valid:
+        after_stock=int(product['stock'])-quantity
+        if int(product['stock'])>int(product['low_stock_threshold']) and after_stock<=int(product['low_stock_threshold']):
+            notify_inventory_alert(product['id'],after_stock)
     return oid
 
 def complete_demo_online_payment(oid, uid, provider='GCash'):
@@ -531,7 +609,7 @@ def order(oid, uid=None):
         c.close()
         return None
     items = c.execute(
-        '''SELECT oi.*,m.name,m.category,s.name AS stall_name FROM order_items oi JOIN menu_items m ON m.id=oi.menu_item_id LEFT JOIN stalls s ON s.id=oi.stall_id WHERE oi.order_id=?''',
+        '''SELECT oi.*,COALESCE(oi.product_name_snapshot,m.name) AS name,m.category,COALESCE(oi.stall_name_snapshot,s.name) AS stall_name FROM order_items oi LEFT JOIN menu_items m ON m.id=oi.menu_item_id LEFT JOIN stalls s ON s.id=oi.stall_id WHERE oi.order_id=?''',
         (oid,)
     ).fetchall()
     groups = c.execute('''SELECT so.*,s.name AS stall_name,e.gross_amount,e.fee_amount,e.net_amount,e.settlement_status,rr.status AS refund_status FROM stall_orders so JOIN stalls s ON s.id=so.stall_id LEFT JOIN stall_earnings e ON e.order_id=so.order_id AND e.stall_id=so.stall_id LEFT JOIN refund_requests rr ON rr.id=(SELECT MAX(rr2.id) FROM refund_requests rr2 WHERE rr2.order_id=so.order_id AND rr2.stall_id=so.stall_id) WHERE so.order_id=? ORDER BY s.name''', (oid,)).fetchall()

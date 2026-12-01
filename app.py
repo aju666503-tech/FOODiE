@@ -1,8 +1,8 @@
 """FOODíE responsive ordering platform — Flask application."""
-import os, re, secrets, sqlite3, logging
+import os, re, secrets, sqlite3, logging, csv, io, uuid
 from functools import wraps
 from pathlib import Path
-from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, jsonify, send_file
+from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, jsonify, send_file, Response
 import model
 
 BASE = Path(__file__).resolve().parent
@@ -17,7 +17,7 @@ if not secret_key:
 app.config.update(SECRET_KEY=secret_key,
                   SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
                   SESSION_COOKIE_SECURE=os.environ.get('FOODIE_HTTPS', '0') == '1',
-                  PERMANENT_SESSION_LIFETIME=60*60*8)
+                  PERMANENT_SESSION_LIFETIME=60*60*8, MAX_CONTENT_LENGTH=6*1024*1024)
 
 (BASE / 'logs').mkdir(exist_ok=True)
 file_handler=logging.FileHandler(BASE/'logs'/'foodie.log',encoding='utf-8')
@@ -29,10 +29,10 @@ app.logger.setLevel(logging.INFO)
 @app.after_request
 def security_headers(response):
     response.headers.setdefault('X-Content-Type-Options','nosniff')
-    response.headers.setdefault('X-Frame-Options','DENY')
+    response.headers.setdefault('X-Frame-Options','SAMEORIGIN')
     response.headers.setdefault('Referrer-Policy','strict-origin-when-cross-origin')
     response.headers.setdefault('Permissions-Policy','camera=(), microphone=(), geolocation=()')
-    response.headers.setdefault('Content-Security-Policy', "default-src 'self' 'unsafe-inline' data:; img-src 'self' data: https:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+    response.headers.setdefault('Content-Security-Policy', "default-src 'self' 'unsafe-inline' data:; img-src 'self' data: https:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'")
     return response
 
 def create_daily_backup():
@@ -148,6 +148,11 @@ def store_detail(stall_id):
     search=request.args.get('q','').strip()
     category=request.args.get('category','All')
     items=[x for x in model.menu(search,category) if x['stall_id']==stall_id]
+    c=model.db()
+    for item in items:
+        rating=c.execute('SELECT AVG(rating) AS avg_rating,COUNT(*) AS review_count FROM product_reviews WHERE product_id=? AND visible=1',(item['id'],)).fetchone()
+        item['avg_rating']=rating['avg_rating']; item['review_count']=rating['review_count']
+    c.close()
     items=[x for x in items if x['available'] and x['stock']>0]
     can_order=stall['status'] in ('Open','Busy')
     for item in items:
@@ -568,6 +573,24 @@ def product_save():
         stall_id=int(f.get('stall_id') or 0) or None
         if len(name)<2 or not cat or price<=0 or stock<0: raise ValueError()
         model.save_item(iid,name,cat,desc,price,avail,stock,stall_id=stall_id)
+        saved_id=iid
+        if not saved_id:
+            c=model.db(); saved_id=c.execute('SELECT id FROM menu_items WHERE name=? ORDER BY id DESC LIMIT 1',(name,)).fetchone()['id']; c.close()
+        upload=request.files.get('product_image')
+        if upload and upload.filename:
+            raw=upload.read(5*1024*1024+1)
+            if len(raw)>5*1024*1024: raise ValueError('Image must be 5 MB or smaller.')
+            signatures={b'\xff\xd8\xff':'.jpg',b'\x89PNG\r\n\x1a\n':'.png',b'RIFF':'.webp'}
+            ext=None
+            for sig,suffix in signatures.items():
+                if raw.startswith(sig) and (suffix!='.webp' or raw[8:12]==b'WEBP'): ext=suffix; break
+            if not ext: raise ValueError('Upload a valid JPG, PNG or WEBP image.')
+            folder=BASE/'frontend'/'static'/'uploads'/'products'; folder.mkdir(parents=True,exist_ok=True)
+            filename=f'product-{saved_id}-{uuid.uuid4().hex[:12]}{ext}'
+            (folder/filename).write_bytes(raw)
+            c=model.db(); c.execute('UPDATE menu_items SET image_path=? WHERE id=?',(f'uploads/products/{filename}',saved_id)); c.commit(); c.close()
+        if f.get('remove_image')=='on':
+            c=model.db(); c.execute('UPDATE menu_items SET image_path=NULL WHERE id=?',(saved_id,)); c.commit(); c.close()
         flash('Product saved.','success')
     except (ValueError,TypeError): flash('Please enter valid product details.','error')
     return redirect(url_for('admin'))
@@ -673,6 +696,138 @@ def inventory_threshold(iid):
         c=model.db(); cur=c.execute('UPDATE menu_items SET low_stock_threshold=? WHERE id=?',(threshold,iid)); c.commit(); c.close()
         flash('Low-stock alert threshold saved.' if cur.rowcount else 'Product not found.','success' if cur.rowcount else 'error')
     return redirect(url_for('admin'))
+
+
+
+@app.get('/admin/reports')
+@roles('admin')
+def admin_reports():
+    start=request.args.get('start','').strip(); end=request.args.get('end','').strip()
+    c=model.db()
+    where=["o.status!='Cancelled'"]; params=[]
+    if start: where.append('date(o.created_at)>=date(?)'); params.append(start)
+    if end: where.append('date(o.created_at)<=date(?)'); params.append(end)
+    rows=c.execute(f"""SELECT o.order_number,o.created_at,o.status,o.payment_status,o.payment_channel,
+        u.name AS customer, s.name AS stall, COALESCE(SUM(oi.quantity),0) AS units,
+        COALESCE(SUM(oi.price*oi.quantity),0) AS stall_sales
+        FROM orders o JOIN users u ON u.id=o.user_id
+        LEFT JOIN order_items oi ON oi.order_id=o.id LEFT JOIN stalls s ON s.id=oi.stall_id
+        WHERE {' AND '.join(where)} GROUP BY o.id,s.id ORDER BY o.created_at DESC""",params).fetchall()
+    c.close()
+    return render_template('admin_reports.html',rows=[dict(x) for x in rows],start=start,end=end)
+
+@app.get('/admin/reports/sales.csv')
+@roles('admin')
+def admin_sales_csv():
+    start=request.args.get('start','').strip(); end=request.args.get('end','').strip()
+    where=["o.status!='Cancelled'"]; params=[]
+    if start: where.append('date(o.created_at)>=date(?)'); params.append(start)
+    if end: where.append('date(o.created_at)<=date(?)'); params.append(end)
+    c=model.db(); rows=c.execute(f"""SELECT o.order_number,o.created_at,u.name AS customer,s.name AS stall,
+        oi.menu_item_id,COALESCE(oi.product_name_snapshot,m.name) AS product,oi.quantity,oi.price,
+        (oi.quantity*oi.price) AS line_total,o.status,o.payment_status,o.payment_channel
+        FROM orders o JOIN users u ON u.id=o.user_id JOIN order_items oi ON oi.order_id=o.id
+        LEFT JOIN menu_items m ON m.id=oi.menu_item_id LEFT JOIN stalls s ON s.id=oi.stall_id
+        WHERE {' AND '.join(where)} ORDER BY o.created_at DESC""",params).fetchall(); c.close()
+    out=io.StringIO(newline=''); w=csv.writer(out)
+    w.writerow(['Order Number','Date','Customer','Stall','Product ID','Product','Quantity','Unit Price PHP','Line Total PHP','Order Status','Payment Status','Payment Channel'])
+    for r in rows:
+        vals=list(r)
+        # Neutralize spreadsheet formula injection for all text fields.
+        for i,v in enumerate(vals):
+            if isinstance(v,str) and v[:1] in ('=','+','-','@','\t','\r'): vals[i]="'"+v
+        w.writerow(vals)
+    return Response('\ufeff'+out.getvalue(),mimetype='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename=foodie-sales-report.csv'})
+
+@app.get('/admin/inventory/history')
+@roles('admin')
+def admin_inventory_history():
+    c=model.db(); rows=c.execute("""SELECT im.*,m.name AS product,s.name AS stall,u.name AS actor
+        FROM inventory_movements im LEFT JOIN menu_items m ON m.id=im.menu_item_id
+        LEFT JOIN stalls s ON s.id=m.stall_id LEFT JOIN users u ON u.id=im.actor_id
+        ORDER BY im.id DESC LIMIT 500""").fetchall(); c.close()
+    return render_template('inventory_history.html',rows=[dict(r) for r in rows],products=model.menu(),is_admin=True)
+
+@app.get('/staff/inventory/history')
+@roles('staff')
+def staff_inventory_history():
+    c=model.db()
+    ids=[r['stall_id'] for r in c.execute('SELECT stall_id FROM staff_stalls WHERE staff_id=?',(session['user']['id'],)).fetchall()]
+    if ids:
+        marks=','.join('?' for _ in ids)
+        rows=c.execute(f'''SELECT im.*,m.name AS product,s.name AS stall,u.name AS actor
+            FROM inventory_movements im JOIN menu_items m ON m.id=im.menu_item_id
+            LEFT JOIN stalls s ON s.id=m.stall_id LEFT JOIN users u ON u.id=im.actor_id
+            WHERE m.stall_id IN ({marks}) ORDER BY im.id DESC LIMIT 500''',ids).fetchall()
+    else: rows=[]
+    c.close()
+    return render_template('inventory_history.html',rows=[dict(r) for r in rows],products=[],is_admin=False)
+
+@app.post('/admin/inventory/<int:iid>/restock')
+@roles('admin')
+def admin_restock(iid):
+    try: qty=int(request.form.get('quantity','0')); note=request.form.get('note','').strip()[:250]
+    except ValueError: qty=0; note=''
+    if qty<1 or qty>100000 or not note:
+        flash('Enter a valid restock quantity and reason.','error')
+    else:
+        c=model.db(); product=c.execute('SELECT name,stall_id FROM menu_items WHERE id=?',(iid,)).fetchone()
+        c.close()
+        if not product: flash('Product not found.','error')
+        else:
+            model.update_stock(iid,qty,session['user']['id'],note)
+            c=model.db(); staff_ids=[r['staff_id'] for r in c.execute('SELECT staff_id FROM staff_stalls WHERE stall_id=?',(product['stall_id'],)).fetchall()]; c.close()
+            for sid in staff_ids: model.notify(sid,'Inventory restocked',f'{product["name"]}: +{qty} units. {note}','/staff')
+            model.log(session['user']['id'],'Restocked inventory',f'{product["name"]}: +{qty} units; {note}')
+            flash('Stock restocked and movement recorded.','success')
+    return redirect(url_for('admin_inventory_history'))
+
+@app.post('/staff/product/<int:iid>/restock')
+@roles('staff')
+def staff_restock(iid):
+    c=model.db(); allowed=c.execute('SELECT m.name FROM menu_items m JOIN staff_stalls ss ON ss.stall_id=m.stall_id WHERE m.id=? AND ss.staff_id=?',(iid,session['user']['id'])).fetchone(); c.close()
+    try: qty=int(request.form.get('quantity','0')); note=request.form.get('note','').strip()[:250]
+    except ValueError: qty=0; note=''
+    if not allowed: abort(403)
+    if qty<1 or qty>100000 or not note: flash('Enter a valid quantity and reason.','error')
+    else: model.update_stock(iid,qty,session['user']['id'],note); model.log(session['user']['id'],'Restocked inventory',f'{allowed["name"]}: +{qty}; {note}'); flash('Restock recorded.','success')
+    return redirect(url_for('staff'))
+
+@app.post('/reviews/<int:order_item_id>')
+@roles('customer')
+def submit_product_review(order_item_id):
+    try: rating=int(request.form.get('rating','0'))
+    except ValueError: rating=0
+    review=request.form.get('review_text','').strip()[:1000]
+    c=model.db()
+    row=c.execute("""SELECT oi.id,oi.order_id,oi.menu_item_id,o.status,o.user_id
+        FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE oi.id=? AND o.user_id=?""",(order_item_id,session['user']['id'])).fetchone()
+    if not row or row['status']!='Completed' or rating not in range(1,6):
+        c.close(); flash('Reviews are available only for products in completed orders.','error'); return redirect(url_for('history'))
+    existing=c.execute('SELECT id FROM product_reviews WHERE order_item_id=? AND customer_id=?',(order_item_id,session['user']['id'])).fetchone()
+    stamp=model.now()
+    if existing:
+        c.execute('UPDATE product_reviews SET rating=?,review_text=?,visible=1,updated_at=? WHERE id=?',(rating,review,stamp,existing['id']))
+    else:
+        c.execute('INSERT INTO product_reviews(order_id,order_item_id,product_id,customer_id,rating,review_text,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',(row['order_id'],order_item_id,row['menu_item_id'],session['user']['id'],rating,review,stamp,stamp))
+    c.commit(); c.close(); flash('Thank you. Your verified-purchase review has been saved.','success')
+    return redirect(url_for('order_detail',oid=row['order_id']))
+
+@app.get('/admin/reviews')
+@roles('admin')
+def admin_reviews():
+    c=model.db(); rows=c.execute("""SELECT r.*,m.name AS product,u.name AS customer,o.order_number
+        FROM product_reviews r JOIN menu_items m ON m.id=r.product_id JOIN users u ON u.id=r.customer_id
+        JOIN orders o ON o.id=r.order_id ORDER BY r.id DESC""").fetchall(); c.close()
+    return render_template('admin_reviews.html',rows=[dict(r) for r in rows])
+
+@app.post('/admin/reviews/<int:review_id>/visibility')
+@roles('admin')
+def admin_review_visibility(review_id):
+    visible=1 if request.form.get('visible')=='1' else 0
+    c=model.db(); cur=c.execute('UPDATE product_reviews SET visible=?,updated_at=? WHERE id=?',(visible,model.now(),review_id)); c.commit(); c.close()
+    flash('Review visibility updated.' if cur.rowcount else 'Review not found.','success' if cur.rowcount else 'error')
+    return redirect(url_for('admin_reviews'))
 
 @app.get('/admin/backup')
 @roles('admin')

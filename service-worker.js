@@ -1,6 +1,6 @@
-const CACHE = 'foodie-shell-v9';
+const CACHE = 'foodie-shell-v10';
 const SHELL = [
-  '/', '/static/manifest.json', '/static/icons/foodie.svg',
+  '/', '/static/manifest.json', '/static/js/policy-consent.js', '/static/js/policy-reader.js', '/static/icons/foodie.svg',
   '/static/icons/icon-192.png', '/static/icons/icon-512.png',
   '/static/icons/apple-touch-icon.png',
   ...Array.from({ length: 12 }, (_, i) => `/static/images/products/${i + 1}.webp`),

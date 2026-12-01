@@ -25,14 +25,17 @@
       if (!response.ok || !result.ok) throw new Error(result.message || 'Unable to save your review confirmation.');
       message.textContent = 'Review confirmed. Returning you to your account form…';
       button.innerHTML = '<span aria-hidden="true">✓</span> Confirmed';
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'foodie-policy-reviewed', policy }, location.origin);
+        return;
+      }
       if (window.opener && !window.opener.closed) {
         window.opener.postMessage({ type: 'foodie-policy-reviewed', policy }, location.origin);
         window.close();
+        return;
       }
       const fallbackUrl = result.return_url || '/register';
-      window.setTimeout(() => {
-        if (!window.closed) location.href = fallbackUrl;
-      }, 450);
+      window.setTimeout(() => { if (!window.closed) location.href = fallbackUrl; }, 450);
     } catch (error) {
       button.disabled = false;
       message.textContent = error.message;

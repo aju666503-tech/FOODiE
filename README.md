@@ -40,9 +40,9 @@ For a production-style local run, use Waitress:
 - The service worker caches the application shell and falls back to the cached home page during network loss. Checkout, login, and order updates require an active connection.
 
 ## Roles and features
-- **Customer:** self-registration, menu search/category filtering, session cart, pickup/delivery selection, cash or simulated GCash/Maya/QR, order tracking, order history.
+- **Customer:** self-registration, menu search/category filtering, session cart, pickup/delivery selection, cash or simulated GCash/Maya/QR, order tracking, order history, and product ratings/reviews after completed purchases.
 - **Staff:** stall-specific order queue, fulfillment status changes, inventory monitoring with total/deducted/left counts, low-stock alerts, and availability controls for assigned products. The **On the way (OTW)** status is available only for delivery orders; pickup orders move from Ready to Completed. Server-side checks prevent access to other stalls' order groups.
-- **Administrator:** platform-wide dashboard, 11-stall directory, product/staff assignment, customer management, per-stall earnings allocations, inventory alerts, daily sales analytics, best-selling products, cancellation/refund review, downloadable database backup, and activity log.
+- **Administrator:** platform-wide dashboard with section navigation, 11-stall directory, product/staff assignment, customer management, per-stall earnings allocations, inventory alerts, restock movement history, date-filtered sales reports with CSV export, verified-purchase review moderation, daily sales analytics, best-selling products, cancellation/refund review, downloadable database backup, and activity log.
 - **Customer:** one checkout can contain products from multiple stalls. FOODíE creates separate fulfillment queues and earnings allocations for each stall while showing combined order tracking with individual stall progress.
 - **Privacy and terms:** customer registration requires acknowledgement of the Privacy Policy and Terms & Conditions. Existing customers are prompted to acknowledge the current policy version on their next sign-in.
 - **First administrator:** one-time setup while no admin exists. No default credentials are shipped.
@@ -81,7 +81,7 @@ The customer-facing web interface now uses the approved three-color identity:
 - Warm cream: `#FFF8EF` for the page background and light surfaces.
 - Golden yellow: `#F4B942` for highlights, selected navigation, and accents.
 
-The menu retains twelve locally stored food photographs in `frontend/static/images/products/`. The fourteen new starter products currently use a temporary catalog-image fallback until individual product photos are supplied or an image upload workflow is added. The product names, categories, descriptions, prices, inventory, checkout, and order-management logic remain connected to the existing SQLite database.
+The menu retains twelve locally stored food photographs in `frontend/static/images/products/`. Administrators can upload, replace, or remove product photos (JPG, PNG, or WEBP; 5 MB maximum). Uploaded images are stored locally under `frontend/static/uploads/products/`. The product names, categories, descriptions, prices, inventory, checkout, and order-management logic remain connected to the existing SQLite database.
 
 ### Run locally (Windows)
 1. Extract the ZIP file.
@@ -136,3 +136,20 @@ This project includes `render.yaml`, a `Procfile`, and `DEPLOYMENT_GUIDE.md` for
 Stall logos are now resolved from an explicit canonical stall-name-to-file map in `multi_stall.py`, rather than relying on the database slug. The store page uses the same mapping. The service worker cache was bumped to `foodie-shell-v9` and now caches assets independently, so one missing optional image cannot block service-worker installation.
 
 After replacing the project files, commit and push the update to the existing `main` branch. Render should deploy the update automatically. Once deployed, refresh the site and, if the old app remains cached, clear the site's stored data/service worker or open it in a private browser window once.
+
+
+## Registration policy review update (v9)
+
+The customer registration form now opens the Privacy Policy and Terms & Conditions inside an in-page dialog. The registration form remains mounted behind the dialog, so entered name, email, and password fields stay in place while the customer reads. The policy confirmation is recorded server-side and the corresponding acknowledgement checkbox is enabled only after the reader reaches the end and confirms.
+
+
+## FOODíE v10 additions
+- Admin navigation is reorganized into a dedicated vertical section sidebar.
+- Product photos can be uploaded, replaced, and removed; JPG, PNG, and WEBP are accepted up to 5 MB after file-signature validation.
+- Sales & Reports supports date filters and CSV exports. Text cells that could be interpreted as spreadsheet formulas are neutralized.
+- Inventory history records stock movement details and reason-based restocks. Admins and assigned staff can record restocks; staff access remains restricted to their assigned products.
+- Low-stock transitions notify administrators and the staff assigned to the affected stall.
+- Customers can rate and review products only from their own completed orders. Administrators can hide or restore reviews.
+- Order lines retain product and stall name snapshots for clearer historical order records.
+
+Before updating an existing installation, back up `database/canteen.db`. Extract the v10 project files over the existing project but keep your current `database/canteen.db` and `.git` directory. Local uploaded product images are stored under `frontend/static/uploads/products/`; copy that folder too if you are moving an existing installation.
