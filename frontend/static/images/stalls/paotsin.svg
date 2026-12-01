@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+<title id="title">PAOTSIN store logo</title><desc id="desc">Original FOODíE directory logo artwork for PAOTSIN, featuring dumplings • rice.</desc>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffdf8"/><stop offset="1" stop-color="#f6eadb"/></linearGradient></defs>
+<rect width="640" height="360" rx="28" fill="url(#bg)"/>
+<circle cx="116" cy="180" r="91" fill="#F2C56B" opacity=".25"/>
+<g transform="translate(16 90) scale(1.0)"><path d="M42 125q10-75 62-80 52 5 62 80-55 42-124 0z" fill="#F2C56B" stroke="#174C78" stroke-width="7"/><path d="M53 116q50-28 102 0M70 82l-8 28m34-40-2 37m34-34 8 37" stroke="#174C78" stroke-width="6" fill="none" stroke-linecap="round"/></g>
+<path d="M235 92v176" stroke="#174C78" stroke-opacity=".2" stroke-width="3"/>
+<text x="270" y="168" fill="#174C78" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="900" letter-spacing="1">PAOTSIN</text>
+<text x="272" y="207" fill="#174C78" opacity=".78" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" letter-spacing="2">DUMPLINGS • RICE</text>
+<rect x="272" y="232" width="92" height="5" rx="3" fill="#F2C56B"/>
+<text x="272" y="264" fill="#8b796c" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="700" letter-spacing="2">FOODíE CAMPUS DIRECTORY</text>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+<title id="title">Belgian Waffle store logo</title><desc id="desc">Original FOODíE directory logo artwork for Belgian Waffle, featuring waffles • treats.</desc>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffdf8"/><stop offset="1" stop-color="#f6eadb"/></linearGradient></defs>
+<rect width="640" height="360" rx="28" fill="url(#bg)"/>
+<circle cx="116" cy="180" r="91" fill="#F7C65B" opacity=".25"/>
+<g transform="translate(16 90) scale(1.0)"><rect x="42" y="42" width="116" height="116" rx="22" fill="#F7C65B" stroke="#6B351D" stroke-width="7"/><path d="M80 44V156M120 44V156M44 80H156M44 120H156" stroke="#6B351D" stroke-width="6" opacity=".72"/></g>
+<path d="M235 92v176" stroke="#6B351D" stroke-opacity=".2" stroke-width="3"/>
+<text x="270" y="168" fill="#6B351D" font-family="Arial,Helvetica,sans-serif" font-size="34" font-weight="900" letter-spacing="1">Belgian Waffle</text>
+<text x="272" y="207" fill="#6B351D" opacity=".78" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" letter-spacing="2">WAFFLES • TREATS</text>
+<rect x="272" y="232" width="92" height="5" rx="3" fill="#F7C65B"/>
+<text x="272" y="264" fill="#8b796c" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="700" letter-spacing="2">FOODíE CAMPUS DIRECTORY</text>
+</svg>

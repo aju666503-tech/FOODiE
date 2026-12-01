@@ -1,6 +1,20 @@
 """Additive multi-stall schema and stall-scoped business operations for FOODíE."""
 from datetime import datetime
 
+STALL_LOGO_FILES = {
+    'Belgian Waffle': 'belgian-waffle.svg',
+    'Nescafe': 'nescafe.svg',
+    'Jamaican': 'jamaican.svg',
+    'Paotsin': 'paotsin.svg',
+    'Grill Pot': 'grill-pot.svg',
+    'Babs Sisig': 'babs-sisig.svg',
+    'Lutong Bahay': 'lutong-bahay.svg',
+    'Fruitas': 'fruitas.svg',
+    'Sweets': 'sweets.svg',
+    'Halfway': 'halfway.svg',
+    'Korean Stall': 'korean-stall.svg',
+}
+
 STALLS = [
     ('Belgian Waffle', 'belgian-waffle'), ('Nescafe', 'nescafe'),
     ('Jamaican', 'jamaican'), ('Paotsin', 'paotsin'), ('Grill Pot', 'grill-pot'),
@@ -125,7 +139,11 @@ def list_stalls(db, active_only=False):
     q = 'SELECT * FROM stalls'
     if active_only:
         q += " WHERE status IN ('Open','Busy')"
-    return [dict(r) for r in db.execute(q + ' ORDER BY name').fetchall()]
+    stalls = [dict(r) for r in db.execute(q + ' ORDER BY name').fetchall()]
+    for stall in stalls:
+        # Resolve logos by the canonical stall name, not a potentially stale DB slug.
+        stall['logo_file'] = STALL_LOGO_FILES.get(stall['name'], 'foodie.svg')
+    return stalls
 
 
 def assign_staff(db, staff_id, stall_id):

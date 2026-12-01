@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+<title id="title">FRUITAS store logo</title><desc id="desc">Original FOODíE directory logo artwork for FRUITAS, featuring fresh fruit • juice bar.</desc>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffdf8"/><stop offset="1" stop-color="#f6eadb"/></linearGradient></defs>
+<rect width="640" height="360" rx="28" fill="url(#bg)"/>
+<circle cx="116" cy="180" r="91" fill="#F4A64A" opacity=".25"/>
+<g transform="translate(16 90) scale(1.0)"><circle cx="100" cy="105" r="62" fill="#F4A64A" stroke="#276C43" stroke-width="7"/><path d="M100 46q12-29 39-25-8 28-39 31" fill="#276C43"/><path d="M100 60q-30 34-18 79 22 23 42 0 12-45-24-79z" fill="#276C43" opacity=".78"/></g>
+<path d="M235 92v176" stroke="#276C43" stroke-opacity=".2" stroke-width="3"/>
+<text x="270" y="168" fill="#276C43" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="900" letter-spacing="1">FRUITAS</text>
+<text x="272" y="207" fill="#276C43" opacity=".78" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" letter-spacing="2">FRESH FRUIT • JUICE BAR</text>
+<rect x="272" y="232" width="92" height="5" rx="3" fill="#F4A64A"/>
+<text x="272" y="264" fill="#8b796c" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="700" letter-spacing="2">FOODíE CAMPUS DIRECTORY</text>
+</svg>

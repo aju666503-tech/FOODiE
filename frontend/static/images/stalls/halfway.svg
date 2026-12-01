@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+<title id="title">HALFWAY store logo</title><desc id="desc">Original FOODíE directory logo artwork for HALFWAY, featuring quick bites &amp; drinks.</desc>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffdf8"/><stop offset="1" stop-color="#f6eadb"/></linearGradient></defs>
+<rect width="640" height="360" rx="28" fill="url(#bg)"/>
+<circle cx="116" cy="180" r="91" fill="#E6B56C" opacity=".25"/>
+<g transform="translate(16 90) scale(1.0)"><path d="M38 85q62-65 124 0l-8 16H46z" fill="#E6B56C" stroke="#28536D" stroke-width="7"/><path d="M46 108h108l-9 20H55z" fill="#28536D"/><path d="M52 137h96l-8 22H60z" fill="#E6B56C" stroke="#28536D" stroke-width="6"/></g>
+<path d="M235 92v176" stroke="#28536D" stroke-opacity=".2" stroke-width="3"/>
+<text x="270" y="168" fill="#28536D" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="900" letter-spacing="1">HALFWAY</text>
+<text x="272" y="207" fill="#28536D" opacity=".78" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" letter-spacing="2">QUICK BITES &amp; DRINKS</text>
+<rect x="272" y="232" width="92" height="5" rx="3" fill="#E6B56C"/>
+<text x="272" y="264" fill="#8b796c" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="700" letter-spacing="2">FOODíE CAMPUS DIRECTORY</text>
+</svg>

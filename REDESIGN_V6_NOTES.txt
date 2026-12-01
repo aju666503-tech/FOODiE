@@ -1,0 +1,7 @@
+FOODíE Complete Project v6 — Store logo update
+
+The stall directory and individual stall headers now display dedicated original SVG logo artwork instead of product photos. Each of the 11 stalls has its own logo asset in frontend/static/images/stalls/. The Jamaican stall uses a burrito/wrap identity based on the user's clarification.
+
+Brand note: These are original directory logo treatments, not verified official trademark artwork for branded stalls. Replace with stall-approved official logo files if the vendors provide them. Product photographs remain in product cards and menu items.
+
+Preserved: Flask backend, SQLite database, multi-stall cart and checkout, staff/admin functions, policies, notifications, demo payment flow, deployment files, and existing tests.

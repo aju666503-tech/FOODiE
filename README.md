@@ -130,3 +130,9 @@ Cash orders immediately create an order summary for the customer. Each assigned 
 ## Public school-demo deployment (free)
 
 This project includes `render.yaml`, a `Procfile`, and `DEPLOYMENT_GUIDE.md` for deploying a temporary public demo on Render Free. The deployment uses Gunicorn and HTTPS settings. Read the guide before publishing. Render Free services sleep after inactivity and have an ephemeral filesystem, so the bundled SQLite demo data can reset after restarts, spin-downs, or redeployments. Do not use this setup for real customer information or live canteen operations.
+
+## Stall logo fix (v8)
+
+Stall logos are now resolved from an explicit canonical stall-name-to-file map in `multi_stall.py`, rather than relying on the database slug. The store page uses the same mapping. The service worker cache was bumped to `foodie-shell-v9` and now caches assets independently, so one missing optional image cannot block service-worker installation.
+
+After replacing the project files, commit and push the update to the existing `main` branch. Render should deploy the update automatically. Once deployed, refresh the site and, if the old app remains cached, clear the site's stored data/service worker or open it in a private browser window once.

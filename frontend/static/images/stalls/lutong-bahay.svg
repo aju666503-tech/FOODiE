@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+<title id="title">LUTONG BAHAY store logo</title><desc id="desc">Original FOODíE directory logo artwork for LUTONG BAHAY, featuring home-style filipino meals.</desc>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffdf8"/><stop offset="1" stop-color="#f6eadb"/></linearGradient></defs>
+<rect width="640" height="360" rx="28" fill="url(#bg)"/>
+<circle cx="116" cy="180" r="91" fill="#F0C36C" opacity=".25"/>
+<g transform="translate(16 90) scale(1.0)"><path d="M35 96l65-55 65 55" fill="none" stroke="#47713F" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M54 91v65h92V91" fill="#F0C36C" stroke="#47713F" stroke-width="7"/><path d="M85 156v-40h30v40" fill="none" stroke="#47713F" stroke-width="7"/></g>
+<path d="M235 92v176" stroke="#47713F" stroke-opacity=".2" stroke-width="3"/>
+<text x="270" y="168" fill="#47713F" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="900" letter-spacing="1">LUTONG BAHAY</text>
+<text x="272" y="207" fill="#47713F" opacity=".78" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" letter-spacing="2">HOME-STYLE FILIPINO MEALS</text>
+<rect x="272" y="232" width="92" height="5" rx="3" fill="#F0C36C"/>
+<text x="272" y="264" fill="#8b796c" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="700" letter-spacing="2">FOODíE CAMPUS DIRECTORY</text>
+</svg>

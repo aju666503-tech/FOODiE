@@ -108,22 +108,51 @@ def health():
 @app.get('/')
 def home():
     import multi_stall
-    search=request.args.get('q','').strip(); cat=request.args.get('category','All'); stall_filter=request.args.get('stall','').strip()
+    search=request.args.get('q','').strip()
+    category=request.args.get('category','All')
     c=model.db()
-    stall_list=multi_stall.list_stalls(c,active_only=True)
+    stall_list=multi_stall.list_stalls(c,active_only=False)
+    for stall in stall_list:
+        product_rows=c.execute('''SELECT id,name,category,description,price,available,stock,prep_time
+                                  FROM menu_items WHERE stall_id=? ORDER BY available DESC, name''',(stall['id'],)).fetchall()
+        products=[dict(row) for row in product_rows]
+        visible=[p for p in products if p['available'] and p['stock']>0]
+        stall['product_count']=len(visible)
+        stall['image_id']=(visible[0]['id'] if visible else (products[0]['id'] if products else None))
+        stall['categories']=sorted({p['category'] for p in visible})
+        stall['search_text']=' '.join([stall['name'],stall.get('description') or '',*[p['name'] for p in products]]).lower()
     c.close()
-    open_ids={x['id'] for x in stall_list}
-    items=[x for x in model.menu(search,cat) if x['available'] and x['stock']>0 and x['stall_id'] in open_ids]
-    if stall_filter:
-        try: items=[x for x in items if x['stall_id']==int(stall_filter)]
-        except ValueError: items=[]
+    filtered=[]
+    for stall in stall_list:
+        if search and search.lower() not in stall['search_text']:
+            continue
+        if category!='All' and category not in stall['categories']:
+            continue
+        filtered.append(stall)
+    featured_stalls=sorted(filtered,key=lambda x:(-x['product_count'],x['name']))[:3] if not search and category=='All' else []
+    featured_ids={x['id'] for x in featured_stalls}
+    remaining_stalls=[x for x in filtered if x['id'] not in featured_ids]
+    return render_template('home.html',stalls=filtered,featured_stalls=featured_stalls,remaining_stalls=remaining_stalls,categories=model.categories(),search=search,category=category,total_stalls=len(stall_list))
+
+@app.get('/store/<int:stall_id>')
+def store_detail(stall_id):
+    import multi_stall
     c=model.db()
+    row=c.execute('SELECT * FROM stalls WHERE id=?',(stall_id,)).fetchone()
+    if not row:
+        c.close(); abort(404)
+    stall=dict(row)
+    import multi_stall
+    stall['logo_file'] = multi_stall.STALL_LOGO_FILES.get(stall['name'], 'foodie.svg')
+    c.close()
+    search=request.args.get('q','').strip()
+    category=request.args.get('category','All')
+    items=[x for x in model.menu(search,category) if x['stall_id']==stall_id]
+    items=[x for x in items if x['available'] and x['stock']>0]
+    can_order=stall['status'] in ('Open','Busy')
     for item in items:
-        row=c.execute('SELECT name,status FROM stalls WHERE id=?',(item['stall_id'],)).fetchone()
-        item['stall_name']=row['name'] if row else 'Unassigned'
-        item['stall_status']=row['status'] if row else 'Unavailable'
-    c.close()
-    return render_template('home.html',items=items,categories=model.categories(),search=search,category=cat,stalls=stall_list,stall_filter=stall_filter)
+        item['stall_status']=stall['status']
+    return render_template('store.html',stall=stall,items=items,categories=model.categories(),search=search,category=category,can_order=can_order)
 
 @app.get('/manifest.json')
 def manifest(): return app.send_static_file('manifest.json')
