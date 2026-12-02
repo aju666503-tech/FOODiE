@@ -4,7 +4,8 @@ import sqlite3
 import hashlib
 import secrets
 import hmac
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pathlib import Path
 from payment_gateway import DemoPaymentGateway
 
@@ -12,8 +13,14 @@ DB_NAME = str(Path(__file__).resolve().parent / 'database' / 'canteen.db')
 PBKDF2_ITERATIONS = 310_000
 POLICY_VERSION = '1.1'
 
+try:
+    PH_TZ = ZoneInfo('Asia/Manila')
+except ZoneInfoNotFoundError:
+    # Windows may lack an IANA timezone database; Manila uses UTC+8 without DST.
+    PH_TZ = timezone(timedelta(hours=8))
+
 def now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return datetime.now(PH_TZ).strftime('%Y-%m-%d %H:%M:%S')
 
 def pw_hash(password):
     salt = secrets.token_bytes(16)
@@ -142,6 +149,10 @@ def init_db():
         c.execute('ALTER TABLE orders ADD COLUMN original_total REAL NOT NULL DEFAULT 0')
     if 'customer_comment' not in order_cols:
         c.execute('ALTER TABLE orders ADD COLUMN customer_comment TEXT')
+    if 'scheduled_pickup_at' not in order_cols:
+        c.execute('ALTER TABLE orders ADD COLUMN scheduled_pickup_at TEXT')
+    for col, definition in (('order_type', "TEXT NOT NULL DEFAULT 'Regular'"), ('service_fee', 'REAL NOT NULL DEFAULT 0'), ('estimated_ready_at', 'TEXT'), ('policy_accepted_at', 'TEXT'), ('policy_version', 'TEXT')):
+        if col not in order_cols: c.execute(f'ALTER TABLE orders ADD COLUMN {col} {definition}')
     c.execute('UPDATE orders SET original_total=total WHERE original_total=0')
     # v10: preserve product names and stall labels on historical order lines.
     item_cols = {r['name'] for r in c.execute('PRAGMA table_info(order_items)').fetchall()}
@@ -312,7 +323,7 @@ def accept_current_policies(uid):
 
 def menu(search='', category='All'):
     c = db()
-    q = 'SELECT m.*, s.name AS stall_name FROM menu_items m LEFT JOIN stalls s ON s.id=m.stall_id WHERE 1=1'
+    q = 'SELECT m.*, s.name AS stall_name, s.status AS stall_status FROM menu_items m LEFT JOIN stalls s ON s.id=m.stall_id WHERE 1=1'
     p = []
     if search:
         q += ' AND (m.name LIKE ? OR m.description LIKE ?)'
@@ -435,52 +446,69 @@ def get_item(item_id):
     c.close()
     return dict(r) if r else None
 
-def create_order(uid, cart, payment_timing, fulfillment_method, delivery_location='', payment_provider=None, customer_comment=''):
+def create_order(uid, cart, payment_timing, fulfillment_method, delivery_location='', payment_provider=None, customer_comment='', scheduled_pickup_at=None, order_type='Regular', policy_accepted=False):
+    """Create an order without arbitrary time-slot caps; queue workload is advisory."""
+    if order_type not in ('Regular', 'Priority'):
+        return None
+    service_fee = 15.0 if order_type == 'Priority' else 7.0
     c = db()
     try:
         c.execute('BEGIN IMMEDIATE')
-        valid=[]; total=0
+        valid=[]; food_total=0.0; max_prep=5
         for iid, qty in cart.items():
             r=c.execute('SELECT m.*,s.status AS stall_status,s.name AS stall_name FROM menu_items m LEFT JOIN stalls s ON s.id=m.stall_id WHERE m.id=?',(iid,)).fetchone()
             if not r or not r['available'] or r['stall_id'] is None or r['stall_status'] not in ('Open','Busy') or int(qty)<1 or int(qty)>r['stock']:
                 c.rollback(); return None
-            valid.append((r,int(qty))); total += r['price']*int(qty)
+            valid.append((r,int(qty))); food_total += float(r['price'])*int(qty)
+            max_prep=max(max_prep,int(r['prep_time'] or 5)*int(qty))
         if not valid: c.rollback(); return None
+        current_ph=datetime.now(PH_TZ)
+        if scheduled_pickup_at:
+            try: slot_dt=datetime.strptime(scheduled_pickup_at,'%Y-%m-%d %H:%M').replace(tzinfo=PH_TZ)
+            except ValueError: c.rollback(); return None
+            if slot_dt<=current_ph or slot_dt.hour<8 or slot_dt.hour>19 or (slot_dt.hour==19 and slot_dt.minute>0) or slot_dt.minute%15 or slot_dt.date()>current_ph.date()+timedelta(days=7):
+                c.rollback(); return None
+            pickup_slot=slot_dt.strftime('%Y-%m-%d %H:%M')
+            # Warn customers about workload in the UI; never reject solely due to queue size.
+            estimated_ready=slot_dt
+        else:
+            stall_ids=sorted({int(r['stall_id']) for r,_ in valid})
+            queued=0
+            for sid in stall_ids:
+                queued += int(c.execute("SELECT COUNT(*) FROM stall_orders so WHERE so.stall_id=? AND so.status IN ('Received','Preparing')",(sid,)).fetchone()[0])
+            estimated_ready=current_ph+timedelta(minutes=max_prep+queued*3+(8 if order_type=='Regular' else 0))
+            pickup_slot=None
+        total=round(food_total+service_fee,2)
         if payment_timing == 'Pay Now':
             initial_status='Received'; initial_payment_status='AWAITING ONLINE PAYMENT'
             payment_channel=f'{payment_provider} / QR-E-wallet' if payment_provider else 'Online Payment'
         else:
             initial_status='Received'; initial_payment_status='CASH DUE'; payment_channel=f'Cash on {fulfillment_method or "Pickup"}'
-        order_no='ORD-'+datetime.now().strftime('%Y%m%d%H%M%S')+'-'+secrets.token_hex(2).upper()
+        order_no='ORD-'+current_ph.strftime('%Y%m%d%H%M%S')+'-'+secrets.token_hex(2).upper()
         customer_comment=(customer_comment or '').strip()[:500]
-        cur=c.execute("INSERT INTO orders(order_number,user_id,total,original_total,payment_channel,status,created_at,payment_status,payment_reference,fulfillment_method,delivery_location,payment_timing,customer_comment) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(order_no,uid,total,total,payment_channel,initial_status,now(),initial_payment_status,None,fulfillment_method,delivery_location.strip() if delivery_location else None,payment_timing,customer_comment or None))
+        cur=c.execute("INSERT INTO orders(order_number,user_id,total,original_total,payment_channel,status,created_at,payment_status,payment_reference,fulfillment_method,delivery_location,payment_timing,customer_comment,scheduled_pickup_at,order_type,service_fee,estimated_ready_at,policy_accepted_at,policy_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(order_no,uid,total,total,payment_channel,initial_status,now(),initial_payment_status,None,fulfillment_method,delivery_location.strip() if delivery_location else None,payment_timing,customer_comment or None,pickup_slot,order_type,service_fee,estimated_ready.strftime('%Y-%m-%d %H:%M:%S'),now(),POLICY_VERSION))
         oid=cur.lastrowid
         for r,q in valid:
             c.execute('INSERT INTO order_items(order_id,menu_item_id,quantity,price,stall_id,product_name_snapshot,stall_name_snapshot) VALUES(?,?,?,?,?,?,?)',(oid,r['id'],q,r['price'],r['stall_id'],r['name'],r['stall_name'] if 'stall_name' in r.keys() else None))
             before_stock=int(r['stock'])
             c.execute('UPDATE menu_items SET stock=stock-?,stock_deducted=stock_deducted+?,available=CASE WHEN stock-?<=0 THEN 0 ELSE available END WHERE id=?',(q,q,q,r['id']))
             c.execute('INSERT INTO inventory_movements(menu_item_id,movement_type,quantity,stock_before,stock_after,note,created_at) VALUES(?,?,?,?,?,?,?)',(r['id'],'Order deduction',q,before_stock,before_stock-q,'Customer order',now()))
-        stall_totals = {}
-        for r, q in valid:
-            if r['stall_id'] is not None:
-                stall_totals[r['stall_id']] = stall_totals.get(r['stall_id'], 0.0) + float(r['price']) * q
-        for stall_id, amount in stall_totals.items():
-            c.execute('INSERT INTO stall_orders(order_id,stall_id,status,created_at,updated_at) VALUES(?,?,?,?,?)',
-                      (oid, stall_id, 'Received', now(), now()))
-            c.execute('INSERT INTO stall_earnings(order_id,stall_id,gross_amount,fee_amount,net_amount,created_at) VALUES(?,?,?,0,?,?)',
-                      (oid, stall_id, amount, amount, now()))
+        stall_totals={}
+        for r,q in valid: stall_totals[r['stall_id']]=stall_totals.get(r['stall_id'],0.0)+float(r['price'])*q
+        for stall_id,amount in stall_totals.items():
+            c.execute('INSERT INTO stall_orders(order_id,stall_id,status,created_at,updated_at) VALUES(?,?,?,?,?)',(oid,stall_id,'Received',now(),now()))
+            c.execute('INSERT INTO stall_earnings(order_id,stall_id,gross_amount,fee_amount,net_amount,created_at) VALUES(?,?,?,0,?,?)',(oid,stall_id,amount,amount,now()))
         c.commit()
     except Exception:
         c.rollback(); raise
     finally: c.close()
-    log(uid,f'Created order {order_no}',f'₱{total:.2f} · {fulfillment_method}')
-    notify(uid,'Order received',f'Your order {order_no} has been received.',f'/orders/{oid}')
+    log(uid,f'Created order {order_no}',f'₱{total:.2f} · {order_type} · {fulfillment_method}')
+    notify(uid,'Order received',f'Your order {order_no} has been received. Estimated ready: {estimated_ready.strftime("%I:%M %p")}.',f'/orders/{oid}')
     c=db(); staff_rows=c.execute('SELECT DISTINCT ss.staff_id,s.id AS stall_id,s.name FROM stall_orders so JOIN staff_stalls ss ON ss.stall_id=so.stall_id JOIN stalls s ON s.id=so.stall_id WHERE so.order_id=? ORDER BY ss.staff_id,s.id',(oid,)).fetchall(); c.close()
-    for sr in staff_rows: notify(sr['staff_id'],'New stall order',f'Order {order_no} includes items for {sr["name"]}.','/staff',stall_id=sr['stall_id'],order_id=oid)
-    for product, quantity in valid:
+    for sr in staff_rows: notify(sr['staff_id'],'New stall order',f'{order_type} order {order_no} includes items for {sr["name"]}.','/staff',stall_id=sr['stall_id'],order_id=oid)
+    for product,quantity in valid:
         after_stock=int(product['stock'])-quantity
-        if int(product['stock'])>int(product['low_stock_threshold']) and after_stock<=int(product['low_stock_threshold']):
-            notify_inventory_alert(product['id'],after_stock)
+        if int(product['stock'])>int(product['low_stock_threshold']) and after_stock<=int(product['low_stock_threshold']): notify_inventory_alert(product['id'],after_stock)
     return oid
 
 def complete_demo_online_payment(oid, uid, provider='GCash'):
@@ -665,10 +693,12 @@ def cancel(oid, uid):
     c=db()
     try:
         c.execute('BEGIN IMMEDIATE')
-        row=c.execute("SELECT order_number,payment_status,original_total FROM orders WHERE id=? AND user_id=? AND status IN ('Received','Awaiting Payment') AND NOT EXISTS (SELECT 1 FROM stall_orders so WHERE so.order_id=orders.id AND so.status NOT IN ('Received','Cancelled'))",(oid,uid)).fetchone()
+        row=c.execute("SELECT order_number,payment_status,original_total,service_fee FROM orders WHERE id=? AND user_id=? AND status IN ('Received','Awaiting Payment') AND NOT EXISTS (SELECT 1 FROM stall_orders so WHERE so.order_id=orders.id AND so.status NOT IN ('Received','Cancelled'))",(oid,uid)).fetchone()
         if not row:
             c.rollback(); return False
         portions=c.execute("SELECT so.stall_id,COALESCE(SUM(oi.price*oi.quantity),0) AS amount FROM stall_orders so JOIN order_items oi ON oi.order_id=so.order_id AND oi.stall_id=so.stall_id WHERE so.order_id=? AND so.status!='Cancelled' GROUP BY so.stall_id",(oid,)).fetchall()
+        food_sum=sum(float(x['amount']) for x in portions) or 1.0
+        fee_left=float(row['service_fee'] or 0)
         items=c.execute("SELECT oi.menu_item_id,oi.quantity FROM order_items oi LEFT JOIN stall_orders so ON so.order_id=oi.order_id AND so.stall_id=oi.stall_id WHERE oi.order_id=? AND (so.id IS NULL OR so.status!='Cancelled')",(oid,)).fetchall()
         for item in items:
             c.execute('UPDATE menu_items SET stock=stock+?,stock_deducted=MAX(0,stock_deducted-?),available=1 WHERE id=?',(item['quantity'],item['quantity'],item['menu_item_id']))
@@ -676,7 +706,7 @@ def cancel(oid, uid):
         if paid:
             for portion in portions:
                 c.execute("INSERT INTO refund_requests(order_id,stall_id,requested_by,amount,reason,status,created_at,updated_at) VALUES(?,?,?,?,?,'Pending',?,?)",
-                          (oid,portion['stall_id'],uid,portion['amount'],'Full order cancelled by customer; administrator refund review required',now(),now()))
+                          (oid,portion['stall_id'],uid,round(float(portion['amount'])/food_sum*float(row['service_fee'] or 0),2)+float(portion['amount']),'Full order cancelled by customer; administrator refund review required',now(),now()))
                 c.execute("UPDATE stall_earnings SET gross_amount=0,net_amount=0,settlement_status='On Hold' WHERE order_id=? AND stall_id=?",(oid,portion['stall_id']))
             c.execute("UPDATE orders SET status='Cancelled',total=0,payment_status='REFUND PENDING' WHERE id=?",(oid,))
         else:
@@ -760,7 +790,7 @@ def request_stall_refund(order_id, stall_order_id, user_id, reason):
     c=db()
     try:
         c.execute('BEGIN IMMEDIATE')
-        group=c.execute("""SELECT so.stall_id,so.status,o.payment_status,COALESCE(SUM(oi.price*oi.quantity),0) AS amount
+        group=c.execute("""SELECT so.stall_id,so.status,o.payment_status,o.service_fee,COALESCE(SUM(oi.price*oi.quantity),0) AS food_amount
                           FROM stall_orders so JOIN orders o ON o.id=so.order_id
                           JOIN order_items oi ON oi.order_id=so.order_id AND oi.stall_id=so.stall_id
                           WHERE so.id=? AND so.order_id=? AND o.user_id=? GROUP BY so.id""",
@@ -769,14 +799,16 @@ def request_stall_refund(order_id, stall_order_id, user_id, reason):
             c.rollback(); return False
         exists=c.execute("SELECT 1 FROM refund_requests WHERE order_id=? AND stall_id=? AND status IN ('Pending','Approved','Processed')",(order_id,group['stall_id'])).fetchone()
         if exists: c.rollback(); return False
+        total_food=float(c.execute('SELECT COALESCE(SUM(price*quantity),0) FROM order_items WHERE order_id=?',(order_id,)).fetchone()[0]) or 1.0
+        refund_amount=round(float(group['food_amount']) + float(group['food_amount'])/total_food*float(group['service_fee'] or 0),2)
         c.execute("INSERT INTO refund_requests(order_id,stall_id,requested_by,amount,reason,status,created_at,updated_at) VALUES(?,?,?,?,?,'Pending',?,?)",
-                  (order_id,group['stall_id'],user_id,group['amount'],reason,now(),now()))
+                  (order_id,group['stall_id'],user_id,refund_amount,reason,now(),now()))
         # Keep the stall portion active until an administrator approves the request.
         c.commit()
     except Exception:
         c.rollback(); raise
     finally: c.close()
-    notify(user_id,'Cancellation request submitted',f'Your ₱{group["amount"]:.2f} cancellation request is pending administrator review; the portion is not cancelled yet.',f'/orders/{order_id}')
+    notify(user_id,'Cancellation request submitted',f'Your ₱{refund_amount:.2f} cancellation request is pending administrator review; the portion is not cancelled yet.',f'/orders/{order_id}')
     c=db(); admins=c.execute("SELECT id FROM users WHERE role='admin'").fetchall(); c.close()
     for a in admins: notify(a['id'],'Refund review required',f'Order #{order_id} has a partial cancellation/refund request.','/admin')
     return True

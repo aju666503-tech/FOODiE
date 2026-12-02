@@ -18,12 +18,29 @@
   <small class="muted">Each staff account has its own read status. Notifications remain here after being opened.</small>
 </section>
 <section class="panel section-gap"><div class="section-heading"><h2>Your assigned stall{{ 's' if assigned_stalls|length != 1 else '' }}</h2></div><div class="stock-grid">{% for st in assigned_stalls %}<div class="stock-item"><b>{{ st.name }}</b><small>Operating status: {{ st.status }}</small></div>{% else %}<p class="muted">No stall has been assigned to this account yet. Please contact the administrator.</p>{% endfor %}</div></section>
+<section class="panel section-gap kitchen-queue-panel">
+  <div class="section-heading"><div><span class="eyebrow red">LIVE PREPARATION</span><h2>Kitchen queue</h2><p class="muted">Orders are grouped by preparation stage and sorted by pickup time. Update statuses in the operations table below.</p></div><span class="live-pill">{{ orders|length }} active</span></div>
+  <div class="kitchen-queue-grid">
+    {% for stage in ['Received','Preparing','Ready'] %}
+    <div class="kitchen-stage"><h3>{{ stage }} <span>{{ orders|selectattr('status','equalto',stage)|list|length }}</span></h3>
+      {% for o in orders|selectattr('status','equalto',stage) %}
+      <article class="kitchen-order-card">
+        <b>{{ o.order_number }}</b><small>{{ o.customer_name }}</small>
+        <strong>{{ o.scheduled_pickup_at or 'ASAP · ' ~ (o.estimated_ready_at or 'Estimate pending') }}</strong>{% if o.order_type == 'Priority' %}<span class="status status-ready">PRIORITY</span>{% endif %}
+        <small>{{ o.stall_name }}</small>
+        <ul>{% for item in o.items %}<li>{{ item.quantity }} × {{ item.name }}</li>{% endfor %}</ul>
+      </article>
+      {% else %}<p class="muted queue-empty">No {{ stage|lower }} orders.</p>{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
 <div class="stats-grid"><div class="stat-card"><span>Gross allocations</span><b>₱{{ '%.2f'|format(earnings.gross) }}</b><small>Orders assigned to your stall</small></div><div class="stat-card"><span>Paid</span><b>₱{{ '%.2f'|format(earnings.paid) }}</b><small>Cash/payment confirmed</small></div><div class="stat-card"><span>Demo-paid</span><b>₱{{ '%.2f'|format(earnings.demo) }}</b><small>Simulated only</small></div><div class="stat-card"><span>Pending settlement</span><b>₱{{ '%.2f'|format(earnings.pending) }}</b><small>Paid orders not marked settled</small></div><div class="stat-card"><span>Net allocation</span><b>₱{{ '%.2f'|format(earnings.net) }}</b><small>Before settlement</small></div><div class="stat-card"><span>Settled</span><b>₱{{ '%.2f'|format(earnings.settled) }}</b><small>Marked settled</small></div><div class="stat-card"><span>Unpaid</span><b>₱{{ '%.2f'|format(earnings.unpaid) }}</b><small>Payment not confirmed</small></div></div>
 <section class="panel">
   <div class="section-heading"><h2>Customer order queue & history</h2><span class="muted">{{ orders|length }} customer order records</span></div>
   <div class="table-wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Stall items &amp; customer note</th><th>Stall total</th><th>Payment</th><th>Fulfillment</th><th>Status</th><th>Update</th></tr></thead><tbody>
   {% for o in orders %}<tr>
-    <td><b>{{ o.order_number }}</b><small>{{ o.order_created_at }}</small></td>
+    <td><b>{{ o.order_number }}</b><small>{{ o.order_created_at }}</small><small>Pickup: {{ o.scheduled_pickup_at or ('ASAP · ' ~ (o.estimated_ready_at or 'Estimate pending')) }}</small><small>{{ o.order_type or 'Regular' }} · Service fee ₱{{ '%.2f'|format(o.service_fee or 0) }}</small></td>
     <td>{{ o.customer_name }}</td><td>{{ o.stall_name }}<small>{% for item in o['items'] %}{{ item.quantity }} × {{ item.name }}{% if not loop.last %}, {% endif %}{% endfor %}</small>{% if o.customer_comment %}<div class="staff-customer-note"><b>Customer note</b><p>{{ o.customer_comment }}</p></div>{% endif %}</td><td>₱{{ '%.2f'|format(o.stall_total) }}</td>
     <td>{{ o.payment_status }}<small>{{ o.payment_channel }}</small>{% if o.payment_status=='CASH DUE' %}{% if o.cash_received_at %}<small class="success-text">Cash received {{ o.cash_received_at }}</small>{% else %}<small class="muted">Awaiting cash collection</small>{% endif %}{% endif %}</td>
     <td>{{ o.fulfillment_method }}</td>
@@ -37,7 +54,7 @@
 </section>
 <section class="panel section-gap"><div class="section-heading"><h2>Customer order history</h2><span class="muted">{{ order_history|length }} completed / cancelled records</span></div>
   <div class="table-wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Stall total</th><th>Payment</th><th>Fulfillment</th><th>Final status</th></tr></thead><tbody>
-  {% for o in order_history %}<tr><td><b>{{ o.order_number }}</b><small>{{ o.order_created_at }}</small></td><td>{{ o.customer_name }}</td><td>{{ o.stall_name }}<small>{% for item in o['items'] %}{{ item.quantity }} × {{ item.name }}{% if not loop.last %}, {% endif %}{% endfor %}</small>{% if o.customer_comment %}<div class="staff-customer-note"><b>Customer note</b><p>{{ o.customer_comment }}</p></div>{% endif %}</td><td>₱{{ '%.2f'|format(o.stall_total) }}</td><td>{{ o.payment_status }}<small>{{ o.payment_channel }}</small>{% if o.payment_status=='CASH DUE' %}{% if o.cash_received_at %}<small class="success-text">Cash received {{ o.cash_received_at }}</small>{% else %}<small class="muted">Awaiting cash collection</small>{% endif %}{% endif %}</td><td>{{ o.fulfillment_method }}</td><td><span class="status status-{{ o.status|lower|replace(' ','-') }}">{{ o.status }}</span></td></tr>
+  {% for o in order_history %}<tr><td><b>{{ o.order_number }}</b><small>{{ o.order_created_at }}</small><small>Pickup: {{ o.scheduled_pickup_at or ('ASAP · ' ~ (o.estimated_ready_at or 'Estimate pending')) }}</small><small>{{ o.order_type or 'Regular' }} · Service fee ₱{{ '%.2f'|format(o.service_fee or 0) }}</small></td><td>{{ o.customer_name }}</td><td>{{ o.stall_name }}<small>{% for item in o['items'] %}{{ item.quantity }} × {{ item.name }}{% if not loop.last %}, {% endif %}{% endfor %}</small>{% if o.customer_comment %}<div class="staff-customer-note"><b>Customer note</b><p>{{ o.customer_comment }}</p></div>{% endif %}</td><td>₱{{ '%.2f'|format(o.stall_total) }}</td><td>{{ o.payment_status }}<small>{{ o.payment_channel }}</small>{% if o.payment_status=='CASH DUE' %}{% if o.cash_received_at %}<small class="success-text">Cash received {{ o.cash_received_at }}</small>{% else %}<small class="muted">Awaiting cash collection</small>{% endif %}{% endif %}</td><td>{{ o.fulfillment_method }}</td><td><span class="status status-{{ o.status|lower|replace(' ','-') }}">{{ o.status }}</span></td></tr>
   {% else %}<tr><td colspan="7" class="muted">No completed or cancelled customer orders yet.</td></tr>{% endfor %}
   </tbody></table></div>
 </section>

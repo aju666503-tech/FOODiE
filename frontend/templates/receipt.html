@@ -14,6 +14,7 @@
     <div class="receipt-item"><span>{{ item.quantity }}</span><span class="receipt-food-name">{{ item.name }}</span><b>₱{{ '%.2f'|format(item.price*item.quantity) }}</b></div>
     {% endfor %}
   </div>
+  <div class="summary-line"><span>{{ order.order_type or 'Regular' }} service fee</span><b>₱{{ '%.2f'|format(order.service_fee or 0) }}</b></div>
   <div class="summary-total"><span>TOTAL PAID</span><b>₱{{ '%.2f'|format(order.original_total or order.total) }}</b></div>
   {% if order.refunds_processed %}<div class="summary-line"><span>Refunds recorded as processed</span><b>− ₱{{ '%.2f'|format(order.refunds_processed) }}</b></div><div class="summary-total"><span>Net after processed refunds</span><b>₱{{ '%.2f'|format((order.original_total or order.total)-order.refunds_processed) }}</b></div>{% endif %}
   {% if order.refunds_pending %}<p class="muted">Refund review pending: ₱{{ '%.2f'|format(order.refunds_pending) }}. This is not a completed transfer.</p>{% endif %}

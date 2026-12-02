@@ -1,5 +1,6 @@
 """FOODíE responsive ordering platform — Flask application."""
 import os, re, secrets, sqlite3, logging, csv, io, uuid
+from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, jsonify, send_file, Response
@@ -133,6 +134,22 @@ def home():
     featured_ids={x['id'] for x in featured_stalls}
     remaining_stalls=[x for x in filtered if x['id'] not in featured_ids]
     return render_template('home.html',stalls=filtered,featured_stalls=featured_stalls,remaining_stalls=remaining_stalls,categories=model.categories(),search=search,category=category,total_stalls=len(stall_list))
+
+@app.get('/menu')
+def menu_catalog():
+    import multi_stall
+    search=request.args.get('q','').strip()
+    category=request.args.get('category','All')
+    stall_id=request.args.get('stall_id','')
+    items=model.menu(search,category)
+    c=model.db()
+    stalls=multi_stall.list_stalls(c,active_only=False)
+    for item in items:
+        rating=c.execute('SELECT AVG(rating) AS avg_rating,COUNT(*) AS review_count FROM product_reviews WHERE product_id=? AND visible=1',(item['id'],)).fetchone()
+        item['avg_rating']=rating['avg_rating']; item['review_count']=rating['review_count']
+    c.close()
+    items=[x for x in items if x['available'] and x['stock']>0 and (not stall_id or str(x.get('stall_id'))==str(stall_id))]
+    return render_template('menu.html',items=items,stalls=stalls,categories=model.categories(),search=search,category=category,selected_stall=stall_id)
 
 @app.get('/store/<int:stall_id>')
 def store_detail(stall_id):
@@ -311,28 +328,63 @@ def cart():
             it['quantity']=int(q); it['subtotal']=it['price']*int(q); rows.append(it); total+=it['subtotal']
     return render_template('cart.html', rows=rows,total=total)
 
+@app.get('/checkout/availability')
+@login_required
+def checkout_availability():
+    """Return every 15-minute pickup time with advisory queue information; no hard caps."""
+    PH_TZ=model.PH_TZ; today=datetime.now(PH_TZ).date(); raw=request.args.get('date','')
+    try: chosen=datetime.strptime(raw,'%Y-%m-%d').date()
+    except ValueError: return jsonify({'slots':[],'message':'Choose a valid pickup date.'}),400
+    if chosen<today or chosen>today+timedelta(days=7): return jsonify({'slots':[],'message':'Choose a date within the next seven days.'}),400
+    rows=[model.get_item(int(k)) for k in session.get('cart',{})]; rows=[r for r in rows if r]
+    if not rows: return jsonify({'slots':[],'message':'Your cart is empty.'})
+    if any(r.get('stall_status') not in ('Open','Busy') for r in rows): return jsonify({'slots':[],'message':'A stall in your cart is currently unavailable.'})
+    stall_ids=sorted({int(r['stall_id']) for r in rows if r.get('stall_id')}); c=model.db()
+    slots=[]; start=datetime.combine(chosen,datetime.min.time()).replace(hour=8,tzinfo=PH_TZ); end=start+timedelta(hours=11); current=datetime.now(PH_TZ)
+    for offset in range(0,661,15):
+        slot=start+timedelta(minutes=offset)
+        if slot<=current or slot>end: continue
+        # Queue counts are informational only; all valid times remain selectable.
+        slots.append({'value':slot.strftime('%Y-%m-%d %H:%M'),'label':slot.strftime('%I:%M %p')})
+    raw_time=request.args.get('time','').strip()
+    try:
+        target=datetime.strptime(raw_time,'%Y-%m-%d %H:%M').replace(tzinfo=PH_TZ) if raw_time else current
+    except ValueError:
+        c.close(); return jsonify({'slots':slots,'message':'Choose a valid pickup time.'}),400
+    window_start=target-timedelta(minutes=15 if raw_time else 0)
+    window_end=target+timedelta(minutes=15 if raw_time else 30)
+    queued=max((int(c.execute("SELECT COUNT(*) FROM stall_orders so JOIN orders o ON o.id=so.order_id WHERE so.stall_id=? AND so.status IN ('Received','Preparing') AND datetime(COALESCE(o.scheduled_pickup_at,o.estimated_ready_at)) BETWEEN datetime(?) AND datetime(?)",(sid,window_start.strftime('%Y-%m-%d %H:%M:%S'),window_end.strftime('%Y-%m-%d %H:%M:%S'))).fetchone()[0]) for sid in stall_ids), default=0)
+    c.close()
+    return jsonify({'slots':slots,'date':chosen.isoformat(),'timezone':'Asia/Manila','queue_count':queued,'busy':queued>=8,'estimated_delay_minutes':max(0,(queued-5)*3)})
+
 @app.route('/checkout', methods=['GET','POST'])
 @login_required
 def checkout():
-    cartdata=session.get('cart',{}); rows=[]; total=0
+    cartdata=session.get('cart',{}); rows=[]; food_total=0
     for k,q in cartdata.items():
         it=model.get_item(int(k))
-        if it: it['quantity']=int(q); it['subtotal']=it['price']*int(q); rows.append(it); total+=it['subtotal']
+        if it: it['quantity']=int(q); it['subtotal']=it['price']*int(q); rows.append(it); food_total+=it['subtotal']
     if not rows: flash('Your cart is empty.','error'); return redirect(url_for('home'))
+    PH_TZ=model.PH_TZ; today=datetime.now(PH_TZ).date(); max_date=today+timedelta(days=7)
     if request.method=='POST':
         method=request.form.get('payment_method','Cash'); timing='Pay Now' if method in ('GCash','Maya','QR Payment') else 'Pay Later'
-        fulfillment=request.form.get('fulfillment_method','Pickup'); destination=request.form.get('delivery_location','').strip(); customer_comment=request.form.get('customer_comment','').strip()[:500]
-        if fulfillment not in ('Pickup','Delivery'): abort(400)
-        if fulfillment=='Delivery' and len(destination)<5: flash('Please enter a complete delivery address.','error')
+        fulfillment=request.form.get('fulfillment_method','Pickup'); destination=request.form.get('delivery_location','').strip(); comment=request.form.get('customer_comment','').strip()[:500]
+        order_type=request.form.get('order_type','Regular'); mode=request.form.get('order_mode','ASAP'); scheduled=request.form.get('scheduled_pickup_at','').strip() if mode=='Scheduled' else None
+        accepted=request.form.get('policy_accepted')=='yes'
+        if not accepted: flash('Please review and accept the order and cancellation policy before checkout.','error')
+        elif order_type not in ('Regular','Priority') or mode not in ('ASAP','Scheduled'): abort(400)
+        elif mode=='Scheduled' and not scheduled: flash('Please choose a pickup date and time, or select ASAP.','error')
+        elif fulfillment not in ('Pickup','Delivery'): abort(400)
+        elif fulfillment=='Delivery' and len(destination)<5: flash('Please enter a complete delivery address.','error')
         elif method not in ('Cash','GCash','Maya','QR Payment'): abort(400)
         else:
-            oid=model.create_order(session['user']['id'],{int(k):int(v) for k,v in cartdata.items()},timing,fulfillment,destination,payment_provider=method if timing=='Pay Now' else None,customer_comment=customer_comment)
-            if not oid: flash('Some products are unavailable, out of stock, or have not yet been assigned to a stall. Please review your cart.','error')
+            oid=model.create_order(session['user']['id'],{int(k):int(v) for k,v in cartdata.items()},timing,fulfillment,destination,payment_provider=method if timing=='Pay Now' else None,customer_comment=comment,scheduled_pickup_at=scheduled,order_type=order_type,policy_accepted=accepted)
+            if not oid: flash('Your order could not be placed. Please check product availability and your selected pickup time.','error')
             else:
                 session['cart']={}
                 if timing=='Pay Now': return redirect(url_for('payment',oid=oid))
                 flash('Order received! Pay cash when your order is handed over.','success'); return redirect(url_for('order_detail',oid=oid))
-    return render_template('checkout.html',rows=rows,total=total)
+    return render_template('checkout.html',rows=rows,total=food_total,today_date=today.isoformat(),max_date=max_date.isoformat(),pickup_date=today.isoformat(),regular_total=food_total+7,priority_total=food_total+15)
 
 @app.route('/payment/<int:oid>', methods=['GET','POST'])
 @login_required
@@ -429,7 +481,10 @@ def staff():
     try:
         assigned_ids = multi_stall.assigned_stall_ids(c, session['user']['id'])
         assigned_stalls = [dict(r) for r in c.execute(
-            'SELECT id,name,status FROM stalls WHERE id IN (' + ','.join('?' for _ in assigned_ids) + ') ORDER BY name',
+            '''SELECT s.id,s.name,s.status,COALESCE(cs.slot_capacity,5) AS slot_capacity,
+                      COALESCE(cs.slot_minutes,15) AS slot_minutes
+               FROM stalls s LEFT JOIN stall_capacity_settings cs ON cs.stall_id=s.id
+               WHERE s.id IN (''' + ','.join('?' for _ in assigned_ids) + ') ORDER BY s.name',
             assigned_ids).fetchall()] if assigned_ids else []
         groups = multi_stall.staff_groups(c, session['user']['id']) if assigned_ids else []
         products = c.execute("SELECT m.* FROM menu_items m JOIN staff_stalls ss ON ss.stall_id=m.stall_id WHERE ss.staff_id=? ORDER BY m.name",
@@ -476,6 +531,28 @@ def staff_product_stock(iid):
     c.close()
     ok=model.set_stock_left(iid,stock,session['user']['id']) if allowed else False
     flash('Stock left updated. Total stock and deducted quantity were adjusted in the inventory ledger.' if ok else 'Product is not assigned to your stall.','success' if ok else 'error')
+    return redirect(url_for('staff'))
+
+@app.post('/staff/stall/<int:stall_id>/capacity')
+@roles('staff')
+def staff_stall_capacity(stall_id):
+    try:
+        capacity=int(request.form.get('slot_capacity','5'))
+        minutes=int(request.form.get('slot_minutes','15'))
+        if capacity<1 or capacity>100 or minutes not in (15,30,60): raise ValueError()
+    except ValueError:
+        flash('Enter a capacity from 1 to 100 and a slot duration of 15, 30, or 60 minutes.','error')
+        return redirect(url_for('staff'))
+    c=model.db()
+    allowed=c.execute('SELECT 1 FROM staff_stalls WHERE staff_id=? AND stall_id=?',(session['user']['id'],stall_id)).fetchone()
+    if not allowed:
+        c.close(); abort(403)
+    c.execute('''INSERT INTO stall_capacity_settings(stall_id,slot_capacity,slot_minutes,updated_by,updated_at)
+                 VALUES(?,?,?,?,?) ON CONFLICT(stall_id) DO UPDATE SET slot_capacity=excluded.slot_capacity,
+                 slot_minutes=excluded.slot_minutes,updated_by=excluded.updated_by,updated_at=excluded.updated_at''',
+              (stall_id,capacity,minutes,session['user']['id'],model.now()))
+    c.commit(); c.close()
+    flash('Order capacity settings saved for your stall.','success')
     return redirect(url_for('staff'))
 
 @app.post('/staff/order/<int:soid>/cash-confirm')

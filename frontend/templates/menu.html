@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}Menu · FOODíE{% endblock %}
+{% block content %}
+<section class="menu-page-heading">
+  <span class="eyebrow red">THE FOODíE MENU</span>
+  <h1>Explore all food choices.</h1>
+  <p>Browse available products from every campus stall in one place.</p>
+</section>
+<section class="menu-controls panel">
+  <form method="get" action="{{ url_for('menu_catalog') }}" class="menu-filter-form">
+    <label>Search food<input name="q" value="{{ search }}" placeholder="Search meals, drinks, or products…"></label>
+    <label>Stall<select name="stall_id"><option value="">All stalls</option>{% for st in stalls %}<option value="{{ st.id }}" {{ 'selected' if selected_stall|string==st.id|string else '' }}>{{ st.name }}</option>{% endfor %}</select></label>
+    <label>Category<select name="category"><option value="All">All categories</option>{% for c in categories %}<option value="{{ c }}" {{ 'selected' if category==c else '' }}>{{ c }}</option>{% endfor %}</select></label>
+    <button class="button primary" type="submit">Apply filters</button>
+    <a class="button secondary" href="{{ url_for('menu_catalog') }}">Reset</a>
+  </form>
+</section>
+<div class="menu-results-heading"><h2>Available items</h2><span class="muted">{{ items|length }} products</span></div>
+<div class="product-grid store-product-grid">
+{% for p in items %}
+<article class="product-card">
+  <div class="product-photo"><img src="{{ url_for('static',filename=p.image_path) if p.image_path else url_for('static',filename='images/products/' ~ p.id ~ '.webp') }}" alt="{{ p.name }}" loading="lazy"></div>
+  <div class="product-info"><div class="product-meta">{{ p.stall_name }} · {{ p.category }} · {{ p.prep_time }} min</div><h3>{{ p.name }}</h3>
+  {% if p.review_count %}<div class="product-rating">★ {{ '%.1f'|format(p.avg_rating) }} <small>({{ p.review_count }} reviews)</small></div>{% endif %}
+  <p>{{ p.description }}</p><div class="product-price-row"><strong>₱{{ '%.2f'|format(p.price) }}</strong><span class="availability">{{ p.stock }} left</span></div>
+  <a class="text-action" href="{{ url_for('store_detail',stall_id=p.stall_id) }}">View stall</a>
+  {% if p.stall_status in ('Open','Busy') %}<form class="product-add-form" method="post" action="{{ url_for('cart_add',item_id=p.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="add-button">＋ <span>Add to Cart</span></button></form>{% else %}<button class="add-button" disabled>Stall currently closed</button>{% endif %}</div>
+</article>
+{% else %}<div class="empty-state">No available products match these filters. Try another search or select all stalls.</div>{% endfor %}
+</div>
+{% endblock %}

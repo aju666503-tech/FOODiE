@@ -1,0 +1,14 @@
+FOODiE v10.6 — Customer-Selected Pickup Time & Capacity Management
+
+- Replaced the generated pickup-time dropdown with a date picker and a customer-selected time input.
+- Customers can choose pickup times in 15-minute increments between 8:00 AM and 7:00 PM (Philippine time, UTC+8).
+- Availability is checked across every stall participating in a multi-stall order.
+- Capacity windows are managed internally by each stall; customers do not need to understand or select slots.
+- If a requested time is full, FOODiE suggests nearby available times.
+- Capacity is revalidated inside the order-creation database transaction to prevent overbooking during simultaneous checkout.
+- Updated staff capacity labels to describe workload windows rather than customer reservation slots.
+
+Validation performed:
+- Python compilation passed for app.py, model.py, and tests/test_model.py.
+- All 35 automated unit tests passed.
+- Full Flask/browser runtime testing was not performed in this build environment because Flask is not installed here. Install project dependencies before running the application.

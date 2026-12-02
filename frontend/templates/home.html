@@ -2,7 +2,7 @@
 {% block title %}FOODíE — Find Your Favorite Stall{% endblock %}
 {% block content %}
 <section class="discovery-hero">
-  <div class="discovery-copy"><span class="eyebrow">YOUR CAMPUS FOOD DESTINATION</span><h1>Good food is<br><em>closer than you think.</em></h1><p>Discover campus stalls, explore their menus, and order your favorites in one place.</p><a class="button white-button" href="#stalls">Explore stalls <span>→</span></a></div>
+  <div class="discovery-copy"><span class="eyebrow">YOUR CAMPUS FOOD DESTINATION</span><h1>Good food is<br><em>closer than you think.</em></h1><p>Discover campus stalls, explore their menus, and order your favorites in one place.</p><div class="home-hero-actions"><a class="button white-button" href="#stalls">Explore stalls <span>→</span></a><a class="button hero-menu-button" href="{{ url_for('menu_catalog') }}">Browse full menu</a></div></div>
   <div class="discovery-image"><img src="{{ url_for('static',filename='images/products/1.webp') }}" alt="A freshly prepared FOODíE meal"></div>
   <span class="discovery-spark">✦</span>
 </section>

@@ -22,6 +22,53 @@ class FoodieModelTests(unittest.TestCase):
 
 
 
+
+    def test_pickup_slot_capacity_is_advisory_and_does_not_block_orders(self):
+        from datetime import datetime, timedelta
+        uid, _ = model.register('Capacity Customer', 'capacity-customer@example.test', 'StrongPass123', privacy_accepted=True, terms_accepted=True)
+        item = model.get_item(1)
+        self.assertIsNotNone(item)
+        stall_id = item['stall_id']
+        slot = (datetime.now() + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0).strftime('%Y-%m-%d %H:%M')
+        c = model.db()
+        try:
+            c.execute('''INSERT INTO stall_capacity_settings(stall_id,slot_capacity,slot_minutes,updated_at)
+                         VALUES(?,1,15,?) ON CONFLICT(stall_id) DO UPDATE SET slot_capacity=1,slot_minutes=15''',
+                      (stall_id, model.now()))
+            c.commit()
+        finally:
+            c.close()
+        first = model.create_order(uid, {1: 1}, 'Pay Later', 'Pickup', scheduled_pickup_at=slot)
+        second = model.create_order(uid, {1: 1}, 'Pay Later', 'Pickup', scheduled_pickup_at=slot)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertEqual(model.order(first, uid)['scheduled_pickup_at'], slot)
+        self.assertEqual(model.order(second, uid)['scheduled_pickup_at'], slot)
+
+
+    def test_regular_and_priority_service_fees_are_per_checkout(self):
+        uid, _ = model.register('Fee Customer', 'fee-customer@example.test', 'StrongPass123', privacy_accepted=True, terms_accepted=True)
+        item = model.get_item(1)
+        regular = model.create_order(uid, {1: 1}, 'Pay Later', 'Pickup', order_type='Regular')
+        priority = model.create_order(uid, {1: 1}, 'Pay Later', 'Pickup', order_type='Priority')
+        regular_order = model.order(regular, uid)
+        priority_order = model.order(priority, uid)
+        self.assertEqual(regular_order['service_fee'], 7)
+        self.assertEqual(priority_order['service_fee'], 15)
+        self.assertAlmostEqual(regular_order['total'], item['price'] + 7)
+        self.assertAlmostEqual(priority_order['total'], item['price'] + 15)
+        self.assertIsNotNone(regular_order['estimated_ready_at'])
+        self.assertIsNotNone(priority_order['estimated_ready_at'])
+
+    def test_scheduled_pickup_rejects_times_outside_canteen_hours(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        uid, _ = model.register('Schedule Rules Customer', 'schedule-rules@example.test', 'StrongPass123', privacy_accepted=True, terms_accepted=True)
+        tomorrow=(datetime.now(ZoneInfo('Asia/Manila')).date()+timedelta(days=1)).strftime('%Y-%m-%d')
+        self.assertIsNone(model.create_order(uid,{1:1},'Pay Later','Pickup',scheduled_pickup_at=tomorrow+' 07:45'))
+        self.assertIsNone(model.create_order(uid,{1:1},'Pay Later','Pickup',scheduled_pickup_at=tomorrow+' 19:15'))
+        self.assertIsNotNone(model.create_order(uid,{1:1},'Pay Later','Pickup',scheduled_pickup_at=tomorrow+' 19:00'))
+
     def test_checkout_notifies_only_staff_assigned_to_order_stalls(self):
         uid, _ = model.register('Notification Customer', 'notification-customer@example.test', 'StrongPass123', privacy_accepted=True, terms_accepted=True)
         stall_id = model.get_item(1)['stall_id']
@@ -360,7 +407,7 @@ class FoodieModelTests(unittest.TestCase):
         self.assertIsNotNone(oid)
         details=model.order(oid,uid)
         self.assertEqual(len(details['stall_orders']),2)
-        self.assertAlmostEqual(sum(x['gross_amount'] for x in details['stall_orders']), details['total'])
+        self.assertAlmostEqual(sum(x['gross_amount'] for x in details['stall_orders']), details['total'] - details['service_fee'])
         c=model.db()
         try:
             paotsin_groups=multi_stall.staff_groups(c,paotsin_staff)

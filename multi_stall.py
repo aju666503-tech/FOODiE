@@ -35,6 +35,13 @@ def migrate(c):
         description TEXT,
         created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS stall_capacity_settings(
+        stall_id INTEGER PRIMARY KEY REFERENCES stalls(id) ON DELETE CASCADE,
+        slot_capacity INTEGER NOT NULL DEFAULT 5 CHECK(slot_capacity BETWEEN 1 AND 100),
+        slot_minutes INTEGER NOT NULL DEFAULT 15 CHECK(slot_minutes IN (15,30,60)),
+        updated_by INTEGER REFERENCES users(id),
+        updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS staff_stalls(
         staff_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         stall_id INTEGER NOT NULL REFERENCES stalls(id) ON DELETE CASCADE,
@@ -163,12 +170,12 @@ def assigned_stall_ids(db, staff_id):
 
 def staff_groups(db, staff_id):
     rows = db.execute('''SELECT so.*,o.order_number,o.created_at AS order_created_at,o.payment_status,
-                                o.payment_channel,o.fulfillment_method,o.delivery_location,o.customer_comment,
-                                u.name AS customer_name,s.name AS stall_name
+                                o.payment_channel,o.fulfillment_method,o.delivery_location,o.customer_comment,o.order_type,o.service_fee,o.estimated_ready_at,
+                                o.scheduled_pickup_at AS scheduled_pickup_at,u.name AS customer_name,s.name AS stall_name
                          FROM stall_orders so JOIN orders o ON o.id=so.order_id
                          JOIN users u ON u.id=o.user_id JOIN stalls s ON s.id=so.stall_id
                          JOIN staff_stalls ss ON ss.stall_id=so.stall_id
-                         WHERE ss.staff_id=? ORDER BY so.id DESC''', (staff_id,)).fetchall()
+                         WHERE ss.staff_id=? ORDER BY COALESCE(o.scheduled_pickup_at,o.estimated_ready_at), CASE WHEN o.order_type='Priority' THEN 0 ELSE 1 END, so.id''', (staff_id,)).fetchall()
     result=[]
     for row in rows:
         item_rows=db.execute('''SELECT oi.quantity,oi.price,m.name FROM order_items oi
