@@ -506,15 +506,6 @@ def staff():
         return render_template('staff.html', unread_notifications=unread_notifications, orders=active_orders, order_history=order_history,
                                products=[dict(x) for x in products], earnings=dict(earnings),
                                assigned_stalls=assigned_stalls, low_stock=model.low_stock_items(assigned_ids), analytics=model.sales_analytics(7,assigned_ids), top_items=model.top_selling_items(30,assigned_ids))
-    except Exception:
-        # Log the actual staff-dashboard exception and safe request context.
-        app.logger.exception(
-            'Staff dashboard failed: user_id=%s role=%s assigned_stall_ids=%s',
-            session.get('user', {}).get('id'),
-            session.get('user', {}).get('role'),
-            assigned_ids if 'assigned_ids' in locals() else 'not-loaded'
-        )
-        raise
     finally:
         c.close()
 
@@ -777,21 +768,7 @@ def missing(e): return render_template('message.html',title='Page not found',mes
 
 @app.errorhandler(500)
 def server_error(e):
-    # Flask wraps uncaught exceptions in InternalServerError. Log the original
-    # exception explicitly so its traceback is visible in Render Logs.
-    original = getattr(e, 'original_exception', None)
-    context = (request.method, request.path, request.endpoint,
-               (session.get('user') or {}).get('id'))
-    if original is not None:
-        app.logger.error(
-            'Unhandled FOODíE server error: method=%s path=%s endpoint=%s user_id=%s',
-            *context, exc_info=(type(original), original, original.__traceback__)
-        )
-    else:
-        app.logger.error(
-            'FOODíE returned HTTP 500: method=%s path=%s endpoint=%s user_id=%s',
-            *context
-        )
+    app.logger.exception('Unhandled FOODíE server error')
     return render_template('message.html',title='Something went wrong',message='FOODíE could not complete that request. Please try again. If the issue continues, contact the administrator.'),500
 
 
