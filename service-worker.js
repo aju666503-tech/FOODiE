@@ -1,8 +1,8 @@
-const CACHE = 'foodie-shell-v10';
+const CACHE = 'foodie-shell-v10-3';
 const SHELL = [
   '/', '/static/manifest.json', '/static/js/policy-consent.js', '/static/js/policy-reader.js', '/static/icons/foodie.svg',
   '/static/icons/icon-192.png', '/static/icons/icon-512.png',
-  '/static/icons/apple-touch-icon.png',
+  '/static/icons/apple-touch-icon.png', '/static/images/branding/foodie-logo.webp',
   ...Array.from({ length: 12 }, (_, i) => `/static/images/products/${i + 1}.webp`),
   ...['belgian-waffle','nescafe','jamaican','paotsin','grill-pot','babs-sisig','lutong-bahay','fruitas','sweets','halfway','korean-stall'].map(slug => `/static/images/stalls/${slug}.svg`)
 ];

@@ -149,6 +149,12 @@ def init_db():
         if col not in item_cols: c.execute(f'ALTER TABLE order_items ADD COLUMN {col} {definition}')
     c.execute('''UPDATE order_items SET product_name_snapshot=(SELECT name FROM menu_items WHERE id=order_items.menu_item_id)
                  WHERE product_name_snapshot IS NULL''')
+    notification_cols = {r['name'] for r in c.execute('PRAGMA table_info(user_notifications)').fetchall()}
+    for col, definition in (('stall_id', 'INTEGER REFERENCES stalls(id)'), ('order_id', 'INTEGER REFERENCES orders(id)')):
+        if col not in notification_cols:
+            c.execute(f'ALTER TABLE user_notifications ADD COLUMN {col} {definition}')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_notifications_user_stall ON user_notifications(user_id,stall_id,id)')
+
     menu_cols = {r['name'] for r in c.execute('PRAGMA table_info(menu_items)').fetchall()}
     for col, definition in (('image_path','TEXT'),('featured','INTEGER NOT NULL DEFAULT 0'),('archived','INTEGER NOT NULL DEFAULT 0')):
         if col not in menu_cols: c.execute(f'ALTER TABLE menu_items ADD COLUMN {col} {definition}')
@@ -375,9 +381,9 @@ def set_stock_left(item_id, stock_left, actor_id=None):
     return update_stock(item_id,int(stock_left)-int(row['stock']),actor_id,'Staff updated stock left') if row else False
 
 
-def notify(user_id,title,message,link=None):
+def notify(user_id,title,message,link=None,stall_id=None,order_id=None):
     if not user_id: return
-    c=db(); c.execute('INSERT INTO user_notifications(user_id,title,message,link,created_at) VALUES(?,?,?,?,?)',(user_id,title,message,link,now())); c.commit(); c.close()
+    c=db(); c.execute('INSERT INTO user_notifications(user_id,title,message,link,created_at,stall_id,order_id) VALUES(?,?,?,?,?,?,?)',(user_id,title,message,link,now(),stall_id,order_id)); c.commit(); c.close()
 
 
 def notify_inventory_alert(item_id, stock_after):
@@ -397,8 +403,11 @@ def notifications(user_id,limit=30):
     c=db(); rows=c.execute('SELECT * FROM user_notifications WHERE user_id=? ORDER BY id DESC LIMIT ?',(user_id,limit)).fetchall(); c.close(); return [dict(r) for r in rows]
 
 
+def mark_notification_read(user_id, notification_id):
+    c=db(); cur=c.execute('UPDATE user_notifications SET read_at=COALESCE(read_at,?) WHERE id=? AND user_id=?',(now(),notification_id,user_id)); c.commit(); changed=cur.rowcount; c.close(); return changed > 0
+
 def mark_notifications_read(user_id):
-    c=db(); c.execute('UPDATE user_notifications SET read_at=? WHERE user_id=? AND read_at IS NULL',(now(),user_id)); c.commit(); c.close()
+    c=db(); c.execute('UPDATE user_notifications SET read_at=COALESCE(read_at,?) WHERE user_id=? AND read_at IS NULL',(now(),user_id)); c.commit(); c.close()
 
 
 def low_stock_items(stall_ids=None):
@@ -466,8 +475,8 @@ def create_order(uid, cart, payment_timing, fulfillment_method, delivery_locatio
     finally: c.close()
     log(uid,f'Created order {order_no}',f'₱{total:.2f} · {fulfillment_method}')
     notify(uid,'Order received',f'Your order {order_no} has been received.',f'/orders/{oid}')
-    c=db(); staff_rows=c.execute('SELECT DISTINCT ss.staff_id,s.name FROM stall_orders so JOIN staff_stalls ss ON ss.stall_id=so.stall_id JOIN stalls s ON s.id=so.stall_id WHERE so.order_id=?',(oid,)).fetchall(); c.close()
-    for sr in staff_rows: notify(sr['staff_id'],'New stall order',f'Order {order_no} includes items for {sr["name"]}.','/staff')
+    c=db(); staff_rows=c.execute('SELECT DISTINCT ss.staff_id,s.id AS stall_id,s.name FROM stall_orders so JOIN staff_stalls ss ON ss.stall_id=so.stall_id JOIN stalls s ON s.id=so.stall_id WHERE so.order_id=? ORDER BY ss.staff_id,s.id',(oid,)).fetchall(); c.close()
+    for sr in staff_rows: notify(sr['staff_id'],'New stall order',f'Order {order_no} includes items for {sr["name"]}.','/staff',stall_id=sr['stall_id'],order_id=oid)
     for product, quantity in valid:
         after_stock=int(product['stock'])-quantity
         if int(product['stock'])>int(product['low_stock_threshold']) and after_stock<=int(product['low_stock_threshold']):

@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#C8101E"><meta name="csrf-token" content="{{ csrf_token }}"><meta name="description" content="FOODíE — Good Food. Greater Mood.">
-  <link rel="manifest" href="{{ url_for('static',filename='manifest.json') }}?v=20261201-10">
-  <link rel="apple-touch-icon" href="{{ url_for('static',filename='icons/apple-touch-icon.png') }}?v=20261201-10">
-  <link rel="stylesheet" href="{{ url_for('static',filename='css/style.css') }}?v=20261201-10">
+  <link rel="manifest" href="{{ url_for('static',filename='manifest.json') }}?v=20261202-103">
+  <link rel="apple-touch-icon" href="{{ url_for('static',filename='icons/apple-touch-icon.png') }}?v=20261202-103">
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/style.css') }}?v=20261202-103">
   <title>{% block title %}FOODíE{% endblock %}</title>
 </head>
 <body>
 <div class="app-shell">
   <aside class="sidebar">
-    <a class="brand" href="{{ url_for('home') }}"><span class="brand-mark">♨</span><span>FOOD<span class="brand-accent">íE</span><small>GOOD FOOD. GREATER MOOD.</small></span></a>
+    <a class="brand" href="{{ url_for('home') }}" aria-label="FOODíE home"><img class="brand-logo" src="{{ url_for('static',filename='images/branding/foodie-logo.webp') }}" alt="FOODíE — Good Food. Greater Mood."></a>
     <nav class="side-nav" aria-label="Main navigation">
       {% if current_user and current_user.role=='staff' %}
       <a class="side-link selected" href="{{ url_for('staff') }}"><span>▣</span>Work Dashboard</a>
@@ -33,8 +33,8 @@
       {% with messages=get_flashed_messages(with_categories=true) %}{% if messages %}<div class="notices">{% for category,message in messages %}<div class="notice {{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}{% endwith %}
       {% block content %}{% endblock %}
     </main>
-    <footer><div class="footer-brand">FOOD<span>íE</span></div><p>Good Food. Greater Mood.</p><small>© 2026 FOODíE · Demo ordering platform · <a href="{{ url_for('privacy_policy') }}">Privacy</a> · <a href="{{ url_for('terms_conditions') }}">Terms</a></small></footer>
+    <footer><div class="footer-brand"><img src="{{ url_for('static',filename='images/branding/foodie-logo.webp') }}" alt="FOODíE"></div><p>Good Food. Greater Mood.</p><small>© 2026 FOODíE · Demo ordering platform · <a href="{{ url_for('privacy_policy') }}">Privacy</a> · <a href="{{ url_for('terms_conditions') }}">Terms</a></small></footer>
   </div>
 </div>
-<script src="{{ url_for('static',filename='js/app.js') }}?v=20261201-10" defer></script>
+<script src="{{ url_for('static',filename='js/app.js') }}?v=20261202-103" defer></script>
 </body></html>

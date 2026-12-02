@@ -2,7 +2,7 @@
 {% block title %}{{ {'login':'Sign in','register':'Create account','setup':'First administrator setup'}[mode] }} · FOODíE{% endblock %}
 {% block content %}
 <section class="auth-wrap">
-  <div class="auth-aside"><span class="eyebrow">WELCOME TO FOODíE</span><h1>Everyday dining,<br><em>elevated.</em></h1><p>Find your next favorite bite and make every meal a little moment.</p><div class="auth-doodle">🍜　🥢　🍓</div></div>
+  <div class="auth-aside"><img class="auth-brand-logo" src="{{ url_for('static',filename='images/branding/foodie-logo.webp') }}" alt="FOODíE logo"><span class="eyebrow">WELCOME TO FOODíE</span><h1>Everyday dining,<br><em>elevated.</em></h1><p>Find your next favorite bite and make every meal a little moment.</p><div class="auth-doodle">🍜　🥢　🍓</div></div>
   <div class="auth-card">
     <span class="eyebrow red">{{ 'ONE-TIME SETUP' if mode=='setup' else 'YOUR FOODíE ACCOUNT' }}</span>
     <h2>{{ {'login':'Welcome back','register':'Create your account','setup':'Set up your administrator'}[mode] }}</h2>

@@ -352,20 +352,38 @@ def cancel_order(oid):
     else: flash('Only orders that have not entered preparation can be cancelled.','error')
     return redirect(url_for('order_detail',oid=oid))
 
-@app.get('/staff/notifications/unread')
+@app.get('/staff/notifications/history')
 @roles('staff')
 def staff_unread_notifications():
     c=model.db()
     try:
-        rows=c.execute('SELECT id,title,message,link,created_at FROM user_notifications WHERE user_id=? AND read_at IS NULL ORDER BY id DESC LIMIT 20',(session['user']['id'],)).fetchall()
-        return jsonify({'notifications':[dict(r) for r in rows]})
+        rows=c.execute('''SELECT n.id,n.title,n.message,n.link,n.created_at,n.read_at,n.stall_id,n.order_id,
+                                 s.name AS stall_name
+                          FROM user_notifications n LEFT JOIN stalls s ON s.id=n.stall_id
+                          WHERE n.user_id=? ORDER BY n.id DESC LIMIT 100''',(session['user']['id'],)).fetchall()
+        unread=c.execute('SELECT COUNT(*) FROM user_notifications WHERE user_id=? AND read_at IS NULL',(session['user']['id'],)).fetchone()[0]
+        return jsonify({'notifications':[dict(r) for r in rows],'unread_count':unread})
+    finally:
+        c.close()
+
+@app.get('/staff/notifications/<int:notification_id>/open')
+@roles('staff')
+def open_staff_notification(notification_id):
+    c=model.db()
+    try:
+        row=c.execute('SELECT link FROM user_notifications WHERE id=? AND user_id=?',(notification_id,session['user']['id'])).fetchone()
+        if not row: abort(404)
+        c.execute('UPDATE user_notifications SET read_at=COALESCE(read_at,?) WHERE id=? AND user_id=?',(model.now(),notification_id,session['user']['id']))
+        c.commit()
+        target=row['link'] or url_for('staff')
+        if not target.startswith('/') or target.startswith('//'): target=url_for('staff')
+        return redirect(target)
     finally:
         c.close()
 
 @app.get('/notifications')
 @login_required
 def notification_center():
-    model.mark_notifications_read(session['user']['id'])
     return render_template('notifications.html', notifications=model.notifications(session['user']['id']))
 
 @app.post('/orders/<int:oid>/stall/<int:soid>/cancel-request')
@@ -429,7 +447,7 @@ def staff():
                              (session['user']['id'],)).fetchone()
         active_orders = [g for g in groups if g['status'] != 'Cancelled' and (g['status'] != 'Completed' or (g['payment_status'] == 'CASH DUE' and not g.get('cash_received_at')))]
         order_history = [g for g in groups if g['status'] in ('Completed','Cancelled') and not (g['payment_status'] == 'CASH DUE' and not g.get('cash_received_at') and g['status'] != 'Cancelled')]
-        unread_notifications=[dict(r) for r in c.execute('SELECT id,title,message,link,created_at FROM user_notifications WHERE user_id=? AND read_at IS NULL ORDER BY id DESC LIMIT 20',(session['user']['id'],)).fetchall()]
+        unread_notifications=[dict(r) for r in c.execute('''SELECT n.id,n.title,n.message,n.link,n.created_at,n.read_at,n.stall_id,n.order_id,s.name AS stall_name FROM user_notifications n LEFT JOIN stalls s ON s.id=n.stall_id WHERE n.user_id=? ORDER BY n.id DESC LIMIT 100''',(session['user']['id'],)).fetchall()]
         return render_template('staff.html', unread_notifications=unread_notifications, orders=active_orders, order_history=order_history,
                                products=[dict(x) for x in products], earnings=dict(earnings),
                                assigned_stalls=assigned_stalls, low_stock=model.low_stock_items(assigned_ids), analytics=model.sales_analytics(7,assigned_ids), top_items=model.top_selling_items(30,assigned_ids))
