@@ -1,5 +1,4 @@
 """Isolated SQLite business-logic tests; does not touch the shipped database."""
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +10,6 @@ class FoodieModelTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.temp.name) / 'test.db'
-        shutil.copy2(ROOT / 'database' / 'canteen.db', self.db_path)
         self.previous_db = model.DB_NAME
         model.DB_NAME = str(self.db_path)
         model.init_db()

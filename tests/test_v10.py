@@ -1,5 +1,4 @@
 """FOODíE v10 migration and business-rule regression tests."""
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +10,6 @@ class FoodieV10Tests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / 'v10.db'
-        shutil.copy2(ROOT / 'database' / 'canteen.db', self.path)
         self.previous = model.DB_NAME
         model.DB_NAME = str(self.path)
         model.init_db()
