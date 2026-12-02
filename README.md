@@ -154,18 +154,7 @@ The customer registration form now opens the Privacy Policy and Terms & Conditio
 
 Before updating an existing installation, back up `database/canteen.db`. Extract the v10 project files over the existing project but keep your current `database/canteen.db` and `.git` directory. Local uploaded product images are stored under `frontend/static/uploads/products/`; copy that folder too if you are moving an existing installation.
 
-
-## v10.6.1 validation and test-fixture update (2026-12-02)
-
-The test fixtures now initialize their own temporary SQLite databases with `model.init_db()` instead of copying `database/canteen.db`. This makes the checked-in tests reproducible from a clean source ZIP and avoids requiring a real user database in the repository. Test data remains isolated in each test's temporary directory.
-
-Validation performed in the supplied execution environment:
-- 34 existing Python model, migration, notification, inventory, ordering, and stall-logo tests passed.
-- Python source compilation passed.
-- All five JavaScript files passed `node --check`.
-- All HTML templates parsed successfully with Jinja2.
-- Fresh-database staff dashboard data queries were exercised directly (assigned stall lookup, staff order grouping with an empty queue, product query, earnings query, low-stock query, analytics query, and top-selling query).
-
-Important limitation: the supplied environment did not have Flask or Werkzeug installed, and network access prevented installing the declared Flask dependency. Therefore the Flask test client could not be started. No actual staff HTTP request or full template render was executed. The ZIP also did not contain the production `logs/foodie.log` or a server traceback. As a result, the exact production exception causing the reported staff dashboard HTTP 500 is not established by this validation, and the dashboard must not be described as fully repaired until it is reproduced with Flask and the relevant traceback.
-
-To complete the production-specific diagnosis, preserve and provide the traceback logged immediately after a staff user's GET request to `/staff` (from `logs/foodie.log` or the Render application logs). Do not send `.env`, passwords, secret keys, or the production database.
+## Clean-account deployment and optional live reset
+- This source package contains no database file and no pre-created administrator, staff, or customer accounts.
+- The first administrator is created through the one-time `/setup` page; customer registration remains at `/register`; administrators create staff accounts.
+- Deploying code does not clear an existing Render Persistent Disk. See `CLEAN_ACCOUNT_RESET_GUIDE.md` for the backup-first, manually confirmed reset procedure. The reset script is never run automatically at startup or deployment.
